@@ -17,8 +17,10 @@
  *     checked, and a missing declaration imposes no constraint at all — so the
  *     declarations that exist are checked for the right package family.
  *   - `engines.dsh` decides alone when present, so it must agree with every DSH
- *     peer, and the range must cover both the 0.2.1 and the 0.2.2 prerelease lines
- *     for readers that do not pass `includePrerelease`.
+ *     peer, and the range must cover the 0.2.1 and the whole 0.2.2 pre-release
+ *     lines (rc.1 … rc.5) for readers that do not pass `includePrerelease`.
+ *   - `engines.node` names the floor the verified DSH release itself enforces
+ *     (Node 24.9), which is also the first line with `DatabaseSync` timeouts.
  *   - `files[]` names real paths, otherwise a published tarball silently lacks
  *     the patch or the docs.
  */
@@ -129,11 +131,12 @@ check('every DSH peer declares the same host range as engines.dsh',
   dshPeers.map(([name]) => name).join(', '))
 
 // The range is a promise about which host builds may run this plugin. A bare
-// `>=0.2.1-0 <0.3.0-0` does NOT match `0.2.2-rc.3` when `includePrerelease` is
-// off — semver only admits a prerelease through a comparator on its own
+// `>=0.2.1-0 <0.3.0-0` does NOT match a 0.2.2 prerelease when `includePrerelease`
+// is off — semver only admits a prerelease through a comparator on its own
 // major.minor.patch tuple — and npm/pnpm peer resolution plus dsh-market's
 // discovery preflight are strict. So the 0.2.2 arm is what makes the declaration
-// true for a 0.2.2 host; verify it with the same semver the runtime ships.
+// true for a 0.2.2 host, and it covers that whole line (rc.1 through rc.5 and the
+// stable release); verify it with the same semver the runtime ships.
 {
   const probe = createRequire(join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'profiles', 'node_modules') + '/')
   let semver = null
@@ -142,7 +145,10 @@ check('every DSH peer declares the same host range as engines.dsh',
     skip('the declared host range matches 0.2.2 prereleases under strict semver',
       'no semver under the profile node_modules')
   } else {
-    const must = ['0.2.1', '0.2.1-rc.3', '0.2.2-rc.1', '0.2.2-rc.3', '0.2.2', '0.2.3']
+    const must = [
+      '0.2.1', '0.2.1-rc.3',
+      '0.2.2-rc.1', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.2', '0.2.3',
+    ]
     const mustNot = ['0.1.9', '0.3.0-rc.1', '1.0.0']
     const strictOk = must.every((v) => semver.satisfies(v, DSH_RANGE))
       && mustNot.every((v) => !semver.satisfies(v, DSH_RANGE))
@@ -150,6 +156,17 @@ check('every DSH peer declares the same host range as engines.dsh',
       strictOk, `${must.filter((v) => !semver.satisfies(v, DSH_RANGE)).join(', ')} rejected`)
     check('the declared host range still rejects 0.3 prereleases with includePrerelease',
       !semver.satisfies('0.3.0-rc.1', DSH_RANGE, { includePrerelease: true }))
+
+    // DSH 0.2.2 runs on Node 24.9+ (upgrade guide v0.2.1-rc.2/node-24), and this
+    // plugin uses Node 24's `DatabaseSync(path, { timeout })`. Declaring the floor
+    // the host itself enforces keeps "supported" from meaning "never executed".
+    const NODE_RANGE = pkg.engines?.node
+    check('engines.node matches the Node floor of the verified DSH release',
+      typeof NODE_RANGE === 'string'
+      && semver.satisfies('24.9.0', NODE_RANGE)
+      && semver.satisfies(process.versions.node, NODE_RANGE)
+      && !semver.satisfies('22.13.0', NODE_RANGE),
+      `${NODE_RANGE} vs running ${process.versions.node}`)
   }
 }
 

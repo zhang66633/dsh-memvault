@@ -2,7 +2,7 @@
 
 > 目标：Python 引擎退役后，插件自带**存储、抽取、检索**三件事，装一个插件即完整功能。
 > 旧库 `data/memvault.db` 导出成 JSON 后归档，新库按本文结构重建。
-> 状态：**M0–M3 检索 + 工具定义已实现**（`lib/core/`，测试 `test/core*.test.mjs`）；M4 对齐 DSH 0.2.2（见 DEVLOG §46）。
+> 状态：**M0–M3 检索 + 工具定义已实现**（`lib/core/`，测试 `test/core*.test.mjs`）；M4 对齐 DSH 0.2.2，实测目标 **0.2.2-rc.5**（见 DEVLOG §46 / §48）。
 > 注入层的两条硬约束记在这里：注入文本是记忆内容，注册时必须 `interpolate: false`（否则记忆里的 `{{…}}`
 > 会让 `assemble()` 抛错、整次请求失败）且 `required: true`（长时记忆不被 `suppressRuntimeContext()` 静默丢弃）。
 

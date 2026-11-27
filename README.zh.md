@@ -12,10 +12,10 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.10.0-4a6cf7">
+  <img alt="version" src="https://img.shields.io/badge/version-0.10.1-4a6cf7">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-30a46c">
   <img alt="runtime deps" src="https://img.shields.io/badge/runtime%20deps-zero-888">
-  <img alt="node" src="https://img.shields.io/badge/node-%E2%89%A522.13-339933">
+  <img alt="node" src="https://img.shields.io/badge/node-%E2%89%A524.9-339933">
   <img alt="stars" src="https://img.shields.io/github/stars/zhang66633/dsh-memvault?style=flat&color=e3b341">
 </p>
 
@@ -51,7 +51,7 @@ dsh plugin --profile desktop add dsh-memvault
 
 自持安装是在 profile 的 `package.json` 里写 `dsh-memvault: link:…` 加一个 `node_modules` 目录联接（见 `docs/DEVLOG.md`）。新增 bundle 要**重启 DSH**；改过客户端后跑 `npm run build`。
 
-要求 DSH **0.2.1+**，实测目标是 **0.2.2-rc.3**。`engines.dsh` 里显式写了 0.2.2 那一段：裸的 `>=0.2.1-0 <0.3.0-0` 在**不带 `includePrerelease`** 的严格判定下不匹配 `0.2.2-rc.3`，而 npm/pnpm 的 peer 解析与插件市场的预检都是严格模式。工具卡片、不插值的注入、会话结束抽取是 0.2.2 的能力；在 0.2.1 上会退回旧行为。
+要求 DSH **0.2.1+**，实测目标是 **0.2.2-rc.5**。`engines.dsh` 里显式写了 0.2.2 那一段：裸的 `>=0.2.1-0 <0.3.0-0` 在**不带 `includePrerelease`** 的严格判定下不匹配 `0.2.2-rc.5`，而 npm/pnpm 的 peer 解析与插件市场的预检都是严格模式；`>=0.2.2-0` 这一段覆盖整条 0.2.2 预发布线（rc.1 → rc.5）。Node 要求 **24.9+**：这是 DSH 0.2.2 的运行时下限，插件也用到 Node 24 的 `DatabaseSync` busy-timeout 选项。工具卡片、不插值的注入、会话结束抽取是 0.2.2 的能力；在 0.2.1 上会退回旧行为。
 
 ## ⚙️ 配置
 

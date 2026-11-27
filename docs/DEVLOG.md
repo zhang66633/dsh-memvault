@@ -1555,3 +1555,54 @@ README 两语种也补了一句「要求 0.2.1+，实测目标 0.2.2-rc.3」，�
 教训：**版本范围不是文案**。`>=0.2.1-0` 看起来「覆盖 0.2.x」，在严格读者眼里只覆盖到 0.2.1 的预发布；
 每次跟随宿主升级（0.2.1 → 0.2.2）都必须补一段同元组的 comparator，并跑一次三种判定器。
 
+---
+
+## 48. 0.10.1：把适配声明跟到 0.2.2-rc.5（Node 下限也一起收紧）
+
+12 天后回来核宿主：DSH 已从 **0.2.2-rc.3 升到 0.2.2-rc.5**（桌面运行时仍是 Electron 44.7.0 /
+Node 24.21.0 / SQLite 3.53.4）。要求是「更新适配 DSH 最新版本号」，所以先核**到底要改什么**，
+再决定改多少。
+
+### 48.1 三层核验：范围够不够、API 变没变、真机跑没跑
+
+| 层 | 做法 | 结论 |
+|---|---|---|
+| 版本声明 | 用运行时同版 `semver@7.8.5` 对 `0.2.2-rc.4` / `rc.5` 跑严格 + `includePrerelease` | **两段范围都满足**，`>=0.2.2-0` 这一段本来就覆盖整条 0.2.2 预发布线（rc.1 → rc.5），无需再加段 |
+| 破坏性变更 | 读 `docs/upgrade-guide` 新增的 `v0.2.2-rc.3`、`v0.2.2-rc.4` | 各 1 条：`deepseek-refusal-code`（LLM 流拒绝码改名）与 `web-search-deepseek-model-default`（搜索默认），都**不在**本插件的调用面上 |
+| API 面 | 在 asar 里逐项 grep 我们用的接口 | `systemPrompt.context`（`interpolate`/`required` 都在）、`tools.register`、`webServer.register`、`slots.inject/register`、`tool.call.toolview`、`session/event`、`session/disposed` **全部仍在** |
+| 真机 | `cordis_inspect` + `/memvault/api/status` | 面板 `conversation.view` occupant `dsh-memvault#memvault` **active**；status 返回 `writeScope` 且 `extract` 里**没有** `pythonPath/user/agent/run` —— 说明 **0.10.0 已经在 rc.5 上跑**（应用重启过），不是纸面推演 |
+
+所以 0.10.0 的代码在 rc.5 上**不需要任何改动**：注入、工具、面板、面板路由都正常。
+
+### 48.2 真正要改的两处声明
+
+1. **`engines.node`：`>=22.13` → `>=24.9.0`**。两个理由，前者决定性、后者是佐证：
+   - DSH 自己在 `v0.2.1-rc.2` 的 `node-24` 变更里把下限提到 **Node 24.9**，`@deepseek-ai/dsh`
+     的 `engines.node` 现在就是 `>=24.9.0`。插件声明 22.13 等于声称支持一个宿主根本不接受的运行时。
+   - 本插件用了 `new DatabaseSync(path, { timeout })`（Node 24 才有的 busy-timeout 选项），
+     在 Node 22 上这个选项是否被接受从未验证过；既然宿主不会跑 22，就别赌。
+   这是一次**收紧**，不是适配新 API——0.2.1 宿主只要 Node ≥24.9 仍然可用。
+2. **版本号 0.10.0 → 0.10.1**（patch）。这一版没有任何行为变化，只是把「已验证目标」从 rc.3
+   改成 rc.5、把 Node 下限对齐宿主；沿用 0.9.9 → 0.9.10 的先例（纯声明进 patch）。
+
+`engines.dsh` 的**字面量没动**：`>=0.2.1-0 <0.3.0-0 || >=0.2.2-0 <0.3.0-0`。因为 `>=0.2.2-0`
+是一个以 0.2.2 为元组、带预发布的 comparator，semver 据此放行**所有** 0.2.2 预发布（rc.1…rc.5）
+与 0.2.2 正式版。加 `>=0.2.2-rc.5-0` 这种写法是错的（多余且容易过期），把具体 rc 写进范围也是错的
+——范围描述的是「一类宿主」，不是「一台宿主」。
+
+### 48.3 把新事实写进测试，而不是只写进 README
+
+`smoke-package` 的严格矩阵补上 `0.2.2-rc.4`、`0.2.2-rc.5`；新增一条 `engines.node` 断言：
+`24.9.0` 与**当前进程版本**都必须满足声明，而 `22.13.0` 必须被拒绝。这样「Node 下限」不会在下次
+改 README 时悄悄漂回去。README 两语种的兼容段同步改成 rc.5，并写明 Node 24.9 的两个理由。
+
+### 48.4 验证
+
+`npm test` 全绿：**358 条 [PASS] 断言 + 56 条单测**。真机：`http://127.0.0.1:61714/memvault/api/status`
+→ `enabled=true / blocks=3 / error=null / writeScope={user:lenovo,agent:claude-code-memory}`，
+面板 occupant 仍 active。
+
+发布：0.10.1 推到 GitHub；npm 侧本机登录态已失效（`E401`，12 天前那个 token 使用者已自行吊销），
+发布需要新的凭证——这条记在这里，避免下次误以为「代码没推上去」。
+
+
