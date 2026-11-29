@@ -370,3 +370,37 @@ test('domain_draft goes through the tool surface without gaining approval rights
     /source/,
   )
 })
+test('the drafting hint rides the domain segment and never the empty one', (t) => {
+  const store = openStore(t)
+  upsertDomain(store, { ...PACKS[0] })
+  const state = createDomainState()
+  const settings = { probeDir: '', refreshMs: 0, maxChars: 1000, indexChars: 480 }
+  const probe = () => ({ dir: '', files: [], deps: '' })
+  state.active.add('game')
+
+  const withPack = computeDomainSegment({ store, state, settings, signals: { text: '', tools: '' }, probe })
+  assert.match(withPack.text, /domain_draft/)
+  assert.match(withPack.text, /人工批准/)
+
+  // No packs means no segment at all: the hint must not manufacture one.
+  const empty = openStore(t)
+  const emptyOut = computeDomainSegment({ store: empty, state: createDomainState(), settings, signals: { text: '', tools: '' } })
+  assert.equal(emptyOut.text, '')
+
+  // The hint can be switched off, and it disappears when the shelf is full.
+  const off = computeDomainSegment({
+    store, state: createDomainState(), settings: { ...settings, draftHint: false },
+    signals: { text: '', tools: '' }, probe,
+  })
+  assert.equal(off.text.includes('domain_draft'), false)
+
+  const full = openStore(t)
+  upsertDomain(full, { ...PACKS[0] })
+  const fullState = createDomainState()
+  fullState.active.add('game')
+  const fullOut = computeDomainSegment({
+    store: full, state: fullState, settings: { ...settings, maxPacks: 1 },
+    signals: { text: '', tools: '' }, probe,
+  })
+  assert.equal(fullOut.text.includes('domain_draft'), false, 'a full shelf must not invite more drafts')
+})
