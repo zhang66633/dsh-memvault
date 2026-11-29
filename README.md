@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>Long-term memory for DeepSeek Harness.</strong><br>
-  blocks in the prompt · turns extracted into one SQLite file · two tools · one panel
+  blocks in the prompt · turns and tacit knowledge in one SQLite file · domain packs · one board
 </p>
 
 <p align="center">
@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.10.1-4a6cf7">
+  <img alt="version" src="https://img.shields.io/badge/version-0.11.0-4a6cf7">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-30a46c">
   <img alt="runtime deps" src="https://img.shields.io/badge/runtime%20deps-zero-888">
   <img alt="node" src="https://img.shields.io/badge/node-%E2%89%A524.9-339933">
@@ -21,14 +21,16 @@
 
 ---
 
-MCP is pull-only, so "memory is already loaded" can never come from a server. This plugin does it inside DSH — and since 0.9.x it owns the store too: no Python, no second process.
+MCP is pull-only, so "memory is already loaded" can never come from a server. This plugin does it inside DSH — and it owns the store too: one SQLite file, no Python, no second process.
 
 | Half | What | How |
 |---|---|---|
-| **Inject** | core blocks in the system prompt, every step | `ctx.systemPrompt.context()` |
-| **Extract** | finished turns → one window → one LLM pass | `session/event` → window → `add`/`supersede`/`none` |
+| **Inject** | core blocks + the domain packs that apply right now, every step | two `ctx.systemPrompt.context()` contributions |
+| **Extract** | finished turns → one window → a fact pass **and** a tacit-knowledge pass | `session/event` → window → `add`/`supersede`/`none` |
 | **Recall** | `memory_search` / `memory_add` | FTS5 trigram + vectors, RRF, answerability guard |
-| **Show** | overview / memories / structure, block editing, replay | host routes + conversation tab / settings page |
+| **Evolve** | `memory_propose` / `memory_pending`; a human approves | proposals queue + panel |
+| **Enforce** | a domain gate refuses action tools until evidence is recorded | `ctx.tools.guard()` |
+| **Show** | board / inject / memories / structure / evolution | host routes + conversation tab / settings page |
 
 ## ✨ Features
 
@@ -36,10 +38,12 @@ MCP is pull-only, so "memory is already loaded" can never come from a server. Th
 |---|---|
 | 🗄️ **One store** | prompt, extraction, tools and panel read `~/.dsh/memvault/memvault.db` |
 | 🧠 **No tool call needed** | blocks ride the runtime context, TTL-cached |
-| ⏱️ **Off the critical path** | queued windows, one call per `N` turns / idle / cap |
-| 🔎 **Hybrid recall** | substring truth (trigram) + paraphrase (vectors), fused |
-| 🛠️ **Two tools** | scoped by `user_id` / `agent_id` / `run_id` |
-| 🎛️ **A real panel** | diagnostics, vector backfill, provenance, relation graph |
+| 🧬 **Propose, never apply** | the model can draft a core-block change; only a human approves it. There is deliberately no approval tool |
+| 🗂️ **Domain packs** | background for one vertical, injected only while it applies (path + marker files) or when activated; detail is read on demand with `domain_detail` |
+| ✍️ **The model may draft packs** | `domain_draft` writes `draft` only, needs a source, and can never rewrite an approved pack |
+| ⛔ **Gates that actually refuse** | until `domain_gate` records a url + a ≥40-char quote, write/edit/apply_patch/memory_add are refused by the tool pipeline. Read tools are never blocked |
+| 🕸️ **Six tacit classes** | rationale · contract · failure · dependency · solution · persona — own prompt, own budget; repeats become evidence, and promotion ends at a proposal |
+| 📊 **A board** | four numbers, a knowledge map, and the flow that produced them |
 | 🃏 **Native tool cards** | `memory_search` / `memory_add` render their own conversation cards |
 | 🪶 **Zero deps** | `node:sqlite` + hand-written client bundle |
 
@@ -51,7 +55,7 @@ dsh plugin --profile desktop add dsh-memvault
 
 Self-owned install links a checkout in the profile's `package.json` (`dsh-memvault: link:…`) plus a junction under `node_modules` — see `docs/DEVLOG.md`. A new bundle needs a **DSH restart**; after editing the client run `npm run build`.
 
-Requires DSH **0.2.1+**, verified against **0.2.2-rc.5** (`engines.dsh` names the 0.2.2 line explicitly, because a bare `>=0.2.1-0 <0.3.0-0` does not admit `0.2.2-rc.5` for strict semver readers; the `>=0.2.2-0` arm covers the whole 0.2.2 pre-release line, rc.1 through rc.5). Node **24.9+** is required: that is the runtime floor of DSH 0.2.2, and this plugin uses Node 24's `DatabaseSync` busy-timeout option. The tool cards, the non-interpolated injection and the session-close extraction are 0.2.2 features; on 0.2.1 they degrade to the previous behaviour.
+Requires DSH **0.2.1+**, verified against **0.2.2-rc.5** (`engines.dsh` names the 0.2.2 line explicitly, because a bare `>=0.2.1-0 <0.3.0-0` does not admit `0.2.2-rc.5` for strict semver readers; the `>=0.2.2-0` arm covers the whole 0.2.2 pre-release line). Node **24.9+** is required: that is the runtime floor of DSH 0.2.2, and this plugin uses Node 24's `DatabaseSync` busy-timeout option. The tool cards, the non-interpolated injection, `ctx.tools.guard()` and session-close extraction are 0.2.2 features; on 0.2.1 they degrade to the previous behaviour.
 
 ## ⚙️ Configuration
 
@@ -60,18 +64,29 @@ Requires DSH **0.2.1+**, verified against **0.2.2-rc.5** (`engines.dsh` names th
 | `scopes` | `[{user,lenovo},{agent,claude-code-memory}]` |
 | `labels` / `maxChars` / `refreshMs` | `[]` / `4000` / `30000` |
 | `extract.everyNTurns` / `idleMs` / `windowTurns` | `3` / `20000` / `8` |
-| `extract.timeoutMs` | `60000` (wired as `MEMVAULT_EXTRACT_TIMEOUT_MS`) |
-| `extract.minTranscriptChars` / `maxInputChars` | `40` / `6000` |
+| `extract.timeoutMs` / `minTranscriptChars` / `maxInputChars` | `60000` / `40` / `6000` |
 | `extract.projectDir` / `env` | discovered `.env` directory / `{}` |
+| `extract.knowledge.enabled` | `true` — the six-class channel |
+| `extract.knowledge.includeAssistant` / `includeTools` | `true` / `true` (facts keep them off) |
+| `extract.knowledge.maxInputChars` | `8000` (independent of the fact budget) |
+| `extract.knowledge.promotion.minUsed` / `minEvidence` | `3` / `2` |
+| `domain.enabled` / `maxDomains` | `true` / `2` |
+| `domain.indexChars` / `maxChars` / `refreshMs` | `480` / `1000` / `10000` |
+| `domain.probeDir` | `''` — empty disables file evidence; only keywords, tool args and explicit activation apply |
+| `domain.thresholdPct` | `100` (= score 1.0; path + one marker file scores 1.1) |
+| `domain.gate.enabled` / `tools` / `minQuote` / `maxAgeHours` | `true` / write,edit,apply_patch,memory_add / `40` / `24` |
+| `domain.draftHint` / `maxPacks` | `true` / `20` |
 | `panel.writes` | `true` |
 
-The store path is not configurable through this plugin (`~/.dsh/memvault/memvault.db`, or `DSH_MEMVAULT_CORE_DB`). `projectDir` is only where `.env` is read — nothing is spawned, so a machine without a Python checkout still works, and the panel lists the directories it checked. The pipeline reads the usual `.env` keys (`OPENAI_*`, `MEMVAULT_EXTRACTOR=rule|llm`, `MEMVAULT_EMBEDDER=local|openai`, `MEMVAULT_ADJUDICATOR=off`).
+The store path is not configurable through this plugin (`~/.dsh/memvault/memvault.db`, or `DSH_MEMVAULT_CORE_DB`). `projectDir` is only where `.env` is read — nothing is spawned. The pipeline reads the usual `.env` keys (`OPENAI_*`, `MEMVAULT_EXTRACTOR=rule|llm`, `MEMVAULT_EMBEDDER=local|openai`, `MEMVAULT_ADJUDICATOR=off`).
 
-The old `dbPath`, `extract.pythonPath` and `extract.user/agent/run` keys are gone: a stale patch that still sets one is reported as an ignored key in the panel instead of silently doing nothing. The write scope is derived from `scopes` (first user → `user_id`, first agent → `agent_id`).
+A stale patch that still sets a removed key (`dbPath`, `extract.pythonPath`, `extract.user/agent/run`) is reported as an ignored key in the panel instead of silently doing nothing. The write scope is derived from `scopes` (first user → `user_id`, first agent → `agent_id`).
 
 ## 🗄️ Store & migration
 
-`~/.dsh/memvault/memvault.db` (override `DSH_MEMVAULT_CORE_DB`). From the Python store, once:
+`~/.dsh/memvault/memvault.db` (override `DSH_MEMVAULT_CORE_DB`). Schema **v3**: blocks + history, memories (FTS5 + vectors), relations, retrievals, block proposals, knowledge + evidence, domain packs + events.
+
+A v1 or v2 store migrates itself on open (`ALTER TABLE ADD COLUMN` only — no table is rebuilt). From the old Python store, once:
 
 ```bash
 memvault export --from data/memvault.db --out export.json
@@ -83,26 +98,47 @@ node scripts/backfill-core.mjs ~/.dsh/memvault/memvault.db --project-dir <checko
 
 ```mermaid
 flowchart LR
-  T[turn/end] --> W[window] --> X[extractor] --> D[decide] --> S[(store)]
-  S --> P[system prompt]
-  S --> M[tools]
-  S --> U[panel]
+  T[turn/end] --> W[window]
+  W --> F[fact pass]
+  W --> K[six-class pass]
+  F --> S[(memories)]
+  K --> KB[(knowledge + evidence)]
+  S --> P[core blocks → prompt]
+  KB --> R[retrieval: used_count]
+  R --> PR[promotion → proposal]
+  PR --> H{human approves}
+  H --> B[(blocks)]
+  B --> P
+  D[domain packs] --> DS[score: path + markers]
+  DS --> P2[domain segment]
+  P2 --> G[gate open?]
+  G -->|yes| GUARD[guard refuses action tools]
+  GUARD --> GE[domain_gate records source]
+  GE --> P2
 ```
 
 ## 🧪 Verification
 
-`npm test` (6 smokes + 56 unit). Live: `/memvault/api/status` shows the last five outcomes (`[rule]|[llm] ok added=N`); replay via `POST /memvault/api/replay`; recall via `memory_search`.
+`npm test` — **384 smoke assertions + 124 unit tests**. Live: `/memvault/api/status` shows the last outcomes; `/memvault/api/{proposals,domain,knowledge,timeline}` are read-only views; replay via `POST /memvault/api/replay`; recall via `memory_search`.
+
+The panel is rendered in tests too: the built bundle is loaded through the same `window.__ModuleLoader__` path the host uses, so a layout crash fails `npm test` instead of showing a blank tab after a restart.
 
 ## 🧠 Decisions
 
-- **One store, not two** — no "tool saw it, panel didn't".
+- **One store** — no "tool saw it, panel didn't".
 - **Supersede, never delete** — history keeps the audit.
-- **Only user text is extracted** — short windows are skipped (`docs/DEVLOG.md` §35).
+- **The human is the only approver** — no approval tool exists, and promotion produces a proposal rather than a write. An extractor that could self-approve would make the veto decorative.
+- **Memory must not be able to break a turn** — injection is `interpolate:false`, so a `{{name}}` inside a memory cannot throw during assemble.
+- **Domain packs never squeeze core blocks** — separate contribution and budget; no packs means an empty segment, byte-identical to 0.11 without the feature.
+- **Gates block writes, never reads** — a gate must not block the research it is asking for; and it fails open on cold state, because refusing work over an empty cache is the worse failure.
+- **A fixed-column map over a force layout** — the columns are the pipeline's meaning, and they read the same on every reload.
 
 ## ⚠️ Limits
 
 - Single machine, single store: no sync, no encryption.
-- Extraction quality depends on the extractor (rule is deterministic but narrow; LLM depends on the endpoint).
+- Extraction quality depends on the extractor (rule is deterministic but narrow; LLM depends on the endpoint). The knowledge channel is a second model call per window — halve its frequency rather than folding the two questions into one prompt.
+- A gate cannot stop a model that answers without calling a tool, or that writes through a path this plugin does not recognise as a write (a shell variant, a PTC script). It raises the floor, it is not a sandbox.
+- Domain auto-activation needs `domain.probeDir`; keywords and tool arguments alone can only reach the hint band, never activate.
 
 ## 📄 License
 
