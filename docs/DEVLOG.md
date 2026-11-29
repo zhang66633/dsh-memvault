@@ -1605,4 +1605,89 @@ Node 24.21.0 / SQLite 3.53.4）。要求是「更新适配 DSH 最新版本号�
 发布：0.10.1 推到 GitHub；npm 侧本机登录态已失效（`E401`，12 天前那个 token 使用者已自行吊销），
 发布需要新的凭证——这条记在这里，避免下次误以为「代码没推上去」。
 
+---
+
+## 49. P0 地基：schema v2、迁移器、检索留痕（0.11 第一阶段）
+
+按 [PLAN-0.11.md](PLAN-0.11.md) 开工。P0 只做底盘，**不改变任何现有行为**——这是验收里最硬的一条：
+注入文本必须与 0.10.1 逐字节相同。
+
+### 49.1 六张表，但先问「为什么是新的六张」
+
+考古报告给出了三处卡死点，决定了不能复用旧结构：
+
+| 想复用的 | 实际卡在哪 |
+|---|---|
+| `memories.metadata` 存知识类别 | 是 JSON 字符串，**不能索引**；按类别过滤退化成全表扫。且未批准的草稿若走 `memories`，FTS 触发器会无差别索引，`memory_search` 会把「猜测」当事实返回 |
+| `history` 存块变更 | `action` 是 `CHECK IN (add,update,supersede,delete,import)` 且 `memory_id NOT NULL`；SQLite 改不了 CHECK，改它就是重建表 |
+| `flags` 存复核 | 现存两套：`store.flags` 表（**零调用方**，实测 grep 确认）与面板的 state 文件 map；矛盾判定没有索引、没有过期 |
+
+于是新增：`block_proposals`、`blocks_history`、`knowledge`、`knowledge_evidence`、`retrievals`、`domains`、`domain_events`。
+全部 `CREATE TABLE IF NOT EXISTS`，v1 表一行没动。
+
+### 49.2 唯一的数据迁移：给已有块补 before-image
+
+DDL 是纯增量，所以旧库打开即自动补表，**不需要停机**。唯一要搬数据的是块的历史：
+
+`blocks` 没有版本列，升级后第一次批准若成了「有史以来第一条块事件」，
+「0.11 之前它是什么」就永远答不出来了。所以 `migrate()` 给每个既有块写一行
+`blocks_history(action='migrate', row_after=整行 JSON)`。
+
+守卫条件故意**不看版本号**，而看「history 空 且 blocks 非空」：
+一个在 `meta` 出现之前建的库会被 `INSERT OR IGNORE` 直接盖上 v2 的章，
+按版本号判断就会永远漏掉补快照。
+
+真实库验证（复制 `~/.dsh/memvault/memvault.db` 到临时目录后打开，**原库只读未动**）：
+
+```
+migration: { from: 1, to: 2, steps: ["blocks_history:+6", "schema_version:1->2"] }
+blocks: 6   blocks_history: 6   versionAfter: "2"   tables: 19
+注入: readBlocks=3  renderedChars=782  sameText=true  dropped=0
+```
+
+782 与线上 `/memvault/api/status` 报的 `renderedChars` **完全相等**，`formatCoreBlocks` 与新的
+`formatCoreBlocksDetailed().text` 也逐字节相等——P0 没有碰到注入。
+
+### 49.3 `retrievals`：飞轮唯一缺的输入
+
+在这之前 `memory_search` 命中/未命中**不落盘**（`tools.js` 直接 return）。后果不是「少了个日志」，
+而是「一条知识有没有用」这件事在数据上根本不存在——任何建立在 `used_count` 上的晋升阈值都是装饰。
+
+现在每次检索写一行：`hit / answerable(三态) / channel_kw / channel_vec / injected`。
+`answerable` 保留 `null` 而不是压成 false：「裁判没意见」和「裁判说不行」是两件事。
+
+`injected` 是近似值：取命中文本前 40 字符，看它是否出现在**当前注入快照**里（由 `index.js` 传
+`injectedText: () => cache.text` 进来）。它回答的是「模型问的东西其实已经在它眼前了」——
+这正是 P4 方向性验证要用的信号。
+
+### 49.4 顺手修掉三处真实不一致（考古报告挖出来的）
+
+1. **两条写路径用两套 embedder**：抽取走 `buildPipeline` 的合并环境（process env + config `env` + `.env`），
+   而 `memory_add` 走 host 自己 `resolveEmbedder`（只看 process env/`.env`）。config 里改 `MEMVAULT_EMBEDDER`
+   会让同一段文字落到两个 `model` 行，reindex 永远认为其中一份「缺失」。
+   现在 `index.js` 把 pipeline 的 embedder 传进 `attachMemoryTools`。
+2. **库路径两个开关各认一个**：注入读 `MEMVAULT_DB_PATH`，store 认 `DSH_MEMVAULT_CORE_DB`，
+   同一份配置能把注入和工具指向两个文件。现在 `blocks.js` 里**一处解析**
+   （`DSH_MEMVAULT_CORE_DB ?? MEMVAULT_DB_PATH ?? ~/.dsh/memvault/memvault.db`），`host.js` 只做别名。
+3. **超预算丢块是静默的**：`formatCoreBlocks` 内部数了 `dropped`，却只在字符串里留一句注记，面板看不到。
+   新增 `formatCoreBlocksDetailed()` 返回 `{text, dropped, included, chars}`，`formatCoreBlocks` 变成它的
+   薄包装（**保持原签名与字节输出不变**，smoke 与既有调用点零改动），status 增加 `droppedBlocks`。
+
+### 49.5 与计划的偏差（记录理由）
+
+- 计划写「改 `formatCoreBlocks` 返回 `{text, dropped, blocks}`」。实做改成**新增一个函数**，
+  原函数保持字符串签名：`smoke.mjs` 有 5 处按字符串断言，改签名等于为了一个字段重写契约。
+  面板拿到的信息一样，风险小得多。
+- 计划里的「把 `store.flags` 收敛到一处」留到 P4：那件事牵涉面板、复核与 `write.js`，
+  与 P0 的纯增量原则冲突。本轮只在 schema 注释里标明该表无写入方。
+- `relations` 的 `contradicts` / `supersedes` 仍无写入方，P4 接矛盾判定时再启用。
+
+### 49.6 验证
+
+`npm test`：**359 条 smoke 断言 + 64 条单测全绿**。新增 `test/core-v2.test.mjs`（6 条）
+与 `test/core-host.test.mjs` 两条（embedder 复用、injected 传递）。
+`core-v2` 里那条迁移测试刻意用**手写的 v1 库**（只有 `meta` + `blocks`），
+因为「用新代码建的库再迁移」证明不了旧库能被认出来。
+
+
 

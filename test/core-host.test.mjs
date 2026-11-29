@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 
 import { attachMemoryTools } from '../lib/core/host.js'
 
@@ -107,4 +108,78 @@ test('a store that cannot be opened logs instead of throwing', (t) => {
   })
   assert.equal(state.registered.length, 0)
   assert.equal(warnings.length, 1)
+})
+
+/** A context that keeps the tool definitions, so a test can call `execute`. */
+function collectingContext() {
+  const state = { cleanup: null, tools: new Map() }
+  const ctx = {
+    inject(_services, callback) {
+      callback({
+        tools: {
+          register(tool) {
+            state.tools.set(tool.name, tool)
+            return () => {}
+          },
+        },
+        effect(fn) {
+          state.cleanup = fn()
+        },
+      })
+      return () => {}
+    },
+  }
+  return { ctx, state }
+}
+
+test('memory_add embeds with the embedder the pipeline resolved', async (t) => {
+  // Before 0.11 the host resolved its own embedder from process env and `.env`
+  // only, while extraction used the merged config environment. The same text
+  // could therefore be written under two `model` keys, and a reindex would
+  // consider one of them permanently missing.
+  const { ctx, state } = collectingContext()
+  const dbPath = join(mkdtempSync(join(tmpdir(), 'memvault-host-embed-')), 'core.db')
+  const embedder = { model: 'unit-embedder', async embedOne() { return [0.25, 0.75] } }
+  t.after(() => {
+    state.cleanup?.()
+    rmSync(join(dbPath, '..'), { recursive: true, force: true })
+  })
+
+  attachMemoryTools(ctx, { storePath: dbPath, embedder })
+  await state.tools.get('memory_add').execute({ text: 'a fact worth keeping', user_id: 'u1' })
+
+  const db = new DatabaseSync(dbPath, { readOnly: true })
+  try {
+    assert.deepEqual(
+      db.prepare('SELECT model FROM memory_embeddings').all().map((row) => row.model),
+      ['unit-embedder'],
+    )
+  } finally {
+    db.close()
+  }
+})
+
+test('memory_search records whether the hit was already injected', async (t) => {
+  const { ctx, state } = collectingContext()
+  const dir = mkdtempSync(join(tmpdir(), 'memvault-host-injected-'))
+  const dbPath = join(dir, 'core.db')
+  const text = '用户偏好是先查证源码再动手实现'
+  t.after(() => {
+    state.cleanup?.()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  attachMemoryTools(ctx, { storePath: dbPath, injectedText: () => `- [user/u1/persona] ${text}` })
+  await state.tools.get('memory_add').execute({ text, user_id: 'u1' })
+  await state.tools.get('memory_search').execute({ query: '查证源码', user_id: 'u1' })
+
+  const db = new DatabaseSync(dbPath, { readOnly: true })
+  try {
+    const rows = db.prepare('SELECT * FROM retrievals').all()
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].hit, 1)
+    assert.equal(rows[0].injected, 1)
+  } finally {
+    db.close()
+  }
 })

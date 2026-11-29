@@ -84,6 +84,15 @@ erDiagram
 | 复核标记在插件状态文件 | `flags` 表 | 队列随数据走，导出即带走 |
 | 无 schema 版本 | `meta.schema_version` | 迁移有据可依 |
 
+> **v2（0.11 P0，2026-11-29）**：上面是 v1。v2 **只增不改**，新增 `block_proposals`、
+> `blocks_history`、`knowledge`、`knowledge_evidence`、`retrievals`、`domains`、`domain_events`
+> 七张表，v1 的表与 CHECK 一行未动——`memory_type` 的三值域与 `history.action` 的五值域
+> 装不下新语义，而 SQLite 改不了 CHECK，所以新语义一律住新表。
+> 唯一的数据迁移是给既有块补 `blocks_history(action='migrate')` 的 before-image。
+> 设计与验收见 [PLAN-0.11.md](PLAN-0.11.md)，实做记录见 [DEVLOG.md](DEVLOG.md) §49。
+> 已知遗留：`store.flags` 表**零调用方**（面板实际用的是 state 文件），P4 收敛；
+> `relations.kind` 的 `contradicts` / `supersedes` 也还没有写入方。
+
 ### 2.2 DDL（`node:sqlite` 直接可跑）
 
 ```sql

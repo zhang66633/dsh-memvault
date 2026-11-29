@@ -501,6 +501,11 @@ try {
     `blocks=${forced.body.read.blockCount}`)
   check('the refreshed text is what the prompt will inject next',
     contexts[0].text().includes('[user/lenovo/persona]'))
+  // A block that exists but did not fit the character budget used to be
+  // invisible outside the rendered string. The status now names it.
+  check('status reports how many blocks the budget dropped',
+    forced.body.read.droppedBlocks === 0,
+    `dropped=${forced.body.read.droppedBlocks}`)
 
   // ── the write route, end to end ────────────────────────────────────────────
   const untrustedWrite = await call(BLOCKS_PATH, 'POST', { action: 'set' }, { host: 'evil.example' })
