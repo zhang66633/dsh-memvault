@@ -14,6 +14,9 @@ import { DatabaseSync } from 'node:sqlite'
 
 import { attachMemoryTools } from '../lib/core/host.js'
 
+/** Every tool the host half registers, in registration order. */
+const TOOL_NAMES = ['memory_search', 'memory_add', 'memory_propose', 'memory_pending']
+
 function fakeContext() {
   const state = { injected: [], cleanup: null, disposers: [], registered: [] }
   const ctx = {
@@ -59,7 +62,7 @@ test('registers memory_search and memory_add when the tool service exists', (t) 
     logger: { warn: (...args) => warnings.push(args), info: () => {} },
   })
   assert.deepEqual(state.injected, [['tools']])
-  assert.deepEqual(state.registered, ['memory_search', 'memory_add'])
+  assert.deepEqual(state.registered, TOOL_NAMES)
   assert.equal(typeof state.cleanup, 'function')
   assert.deepEqual(warnings, [])
 })
@@ -82,9 +85,9 @@ test('registers through a context that exposes the service directly', (t) => {
   }
   const dir = tempDir(t, state)
   attachMemoryTools(ctx, { storePath: join(dir, 'core.db') })
-  assert.deepEqual(state.registered, ['memory_search', 'memory_add'])
+  assert.deepEqual(state.registered, TOOL_NAMES)
   state.cleanup()
-  assert.deepEqual(state.disposers, ['memory_search', 'memory_add'])
+  assert.deepEqual(state.disposers, TOOL_NAMES)
 })
 
 test('the effect disposer unregisters the tools', (t) => {
@@ -92,7 +95,7 @@ test('the effect disposer unregisters the tools', (t) => {
   const dir = tempDir(t, state)
   attachMemoryTools(ctx, { storePath: join(dir, 'core.db') })
   state.cleanup()
-  assert.deepEqual(state.disposers, ['memory_search', 'memory_add'])
+  assert.deepEqual(state.disposers, TOOL_NAMES)
 })
 
 test('a store that cannot be opened logs instead of throwing', (t) => {

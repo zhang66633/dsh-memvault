@@ -33,6 +33,7 @@ const FLAG_URL = '/memvault/api/flag'
 const REINDEX_URL = '/memvault/api/reindex'
 const REVIEW_URL = '/memvault/api/review'
 const REPLAY_URL = '/memvault/api/replay'
+const PROPOSALS_URL = '/memvault/api/proposals'
 const POLL_MS = 15000
 
 const C = {
@@ -1293,6 +1294,153 @@ function MemoriesView({ onError, initialIds = '' }) {
   )
 }
 
+const PROPOSAL_TONE = {
+  pending: C.brand,
+  stale: C.warn,
+  approved: C.brand,
+  applied: C.ok,
+  rejected: C.err,
+  rolled_back: C.warn,
+  expired: C.idle,
+}
+
+/** One proposal: what it would change, why, and the only two buttons that matter. */
+function ProposalRow({ item, writable, busy, onDecide }) {
+  const tone = PROPOSAL_TONE[item.status] ?? C.muted
+  const open = item.status === 'pending' || item.status === 'stale'
+  const evidence = Array.isArray(item.evidence) ? item.evidence : []
+  return h('div', { style: { ...S.card, marginBottom: '8px' } },
+    h('div', { style: S.toolHead },
+      h('span', { style: S.v }, `${item.scopeType}/${item.scopeId}/${item.label}`),
+      h('span', { style: S.small(tone) }, item.status),
+      h('span', { style: S.toolMeta }, `${item.changeKind} · ${item.proposer} · 置信 ${Math.round((item.confidence ?? 0) * 100)}%`),
+      h('span', { style: S.toolMeta }, `${fmtAge(Date.now() - Date.parse(item.createdAt))}前`),
+    ),
+    item.changeKind === 'delete'
+      ? h('div', { style: S.toolText }, '删除该块')
+      : h('div', null,
+        item.baseValue !== null && item.baseValue !== undefined && h('div', { style: S.toolRaw }, `− ${item.baseValue}`),
+        h('div', { style: S.toolRaw }, `+ ${item.proposedValue}`),
+      ),
+    evidence.length > 0 && h('div', { style: S.toolMeta },
+      `证据：${evidence.map((e) => e.quote ?? '').filter(Boolean).slice(0, 3).join(' / ')}`),
+    item.decisionNote && h('div', { style: S.toolMeta }, `理由：${item.decisionNote}`),
+    h('div', { style: { ...S.rowActions, marginTop: '6px' } },
+      open && h('button', {
+        style: S.small(writable ? C.ok : C.muted),
+        disabled: !writable || busy,
+        title: writable ? '写入核心块' : '面板只读（config panel.writes: false）',
+        onClick: () => onDecide(item.id, 'approve'),
+      }, '批准'),
+      open && h('button', {
+        style: S.small(C.err),
+        disabled: !writable || busy,
+        onClick: () => onDecide(item.id, 'reject'),
+      }, '拒绝'),
+      item.status === 'applied' && h('button', {
+        style: S.small(C.warn),
+        disabled: !writable || busy,
+        onClick: () => onDecide(item.id, 'rollback'),
+      }, '回滚'),
+    ),
+  )
+}
+
+/**
+ * The evolution tab: core-block proposals waiting for a human.
+ *
+ * This is the only place in the product where a block can change without someone
+ * typing the new value, so the panel shows the evidence and the diff together —
+ * approving on a one-line summary is how a reviewer rubber-stamps a guess.
+ */
+function ProposalsView({ writable, onError }) {
+  const [items, setItems] = useState([])
+  const [summary, setSummary] = useState(null)
+  const [unavailable, setUnavailable] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const [tick, setTick] = useState(0)
+
+  useEffect(() => {
+    let alive = true
+    ;(async () => {
+      try {
+        const res = await fetch(`${PROPOSALS_URL}?status=all&limit=50`)
+        const json = await res.json().catch(() => null)
+        if (!res.ok || json?.ok !== true) throw new Error(`HTTP ${res.status}${json?.error ? ` · ${json.error}` : ''}`)
+        if (!alive) return
+        setItems(Array.isArray(json.items) ? json.items : [])
+        setSummary(json.summary ?? null)
+        setUnavailable(json.unavailable === true)
+        setError(null)
+      } catch (err) {
+        if (alive) setError(String(err?.message ?? err))
+      }
+    })()
+    return () => { alive = false }
+  }, [tick])
+
+  const decide = async (id, action) => {
+    let note = ''
+    if (action === 'reject') {
+      const answer = window.prompt('拒绝理由（必填，会进冷却统计）', '')
+      if (answer === null) return
+      note = answer
+    } else if (action === 'rollback') {
+      const answer = window.prompt('回滚说明（块在这次批准后被改过时必填）', '')
+      if (answer === null) return
+      note = answer
+    }
+    setBusy(true)
+    try {
+      const res = await fetch(PROPOSALS_URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id, action, note, force: action === 'rollback' && note !== '' }),
+      })
+      const json = await res.json().catch(() => null)
+      if (!res.ok || json?.ok !== true) {
+        setError(`HTTP ${res.status}${json?.error ? ` · ${json.error}` : ''}`)
+        return
+      }
+      setError(null)
+      setTick((n) => n + 1)
+    } catch (err) {
+      setError(String(err?.message ?? err))
+      onError?.(String(err?.message ?? err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (unavailable) {
+    return h('div', { style: S.card }, '提议队列不可用：这次组合里存储没有打开（只读部署不会为了看队列去建库）。')
+  }
+  return h('div', null,
+    h(Card, { title: '核心块提议' },
+      h('div', { style: S.grid },
+        h(KV, { k: '待批', v: summary?.pending ?? 0 }),
+        h(KV, { k: '过时', v: summary?.stale ?? 0 }),
+        h(KV, { k: '已应用', v: summary?.applied ?? 0 }),
+        h(KV, { k: '最老待批', v: summary?.oldestAgeMs == null ? '—' : `${fmtAge(summary.oldestAgeMs)}前` }),
+      ),
+      h('div', { style: S.toolMeta, marginTop: '6px' },
+        '批准权只在人这里：模型只能提交提议。批准后在下一轮注入里生效。'),
+    ),
+    error && h('div', { style: S.banner(C.err) }, `决策失败：${error}`),
+    !writable && h('div', { style: S.banner(C.idle) }, '面板只读，不能批准（config panel.writes: false）。'),
+    items.length === 0
+      ? h('div', { style: S.card }, '没有提议。模型认为该改核心块时，会先在这里排队等你批准。')
+      : items.map((item) => h(ProposalRow, {
+        key: item.id,
+        item,
+        writable,
+        busy,
+        onDecide: decide,
+      })),
+  )
+}
+
 function MemoryPanel() {
   const [view, setView] = useState('blocks')
   // Set by "查看产出的记忆": the ids a diagnostic reported, handed to the browse
@@ -1422,6 +1570,10 @@ function MemoryPanel() {
           style: S.small(view === 'structure' ? C.brand : C.muted, view === 'structure'),
           onClick: () => setView('structure'),
         }, '结构'),
+        h('button', {
+          style: S.small(view === 'proposals' ? C.brand : C.muted, view === 'proposals'),
+          onClick: () => setView('proposals'),
+        }, (data?.proposals?.pending ?? 0) > 0 ? `进化 (${data.proposals.pending})` : '进化'),
       ),
 
       view === 'blocks' ? h(Fragment, null,
@@ -1534,7 +1686,8 @@ function MemoryPanel() {
             ),
       ),
       ) : view === 'structure' ? h(StructureView, { onError: setError })
-        : h(MemoriesView, { key: memoryIds, onError: setError, initialIds: memoryIds }),
+        : view === 'proposals' ? h(ProposalsView, { writable, onError: setError })
+          : h(MemoriesView, { key: memoryIds, onError: setError, initialIds: memoryIds }),
     ),
   )
 }

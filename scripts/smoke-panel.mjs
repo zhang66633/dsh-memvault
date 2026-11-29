@@ -31,6 +31,7 @@ import {
   MEMORY_PATH,
   REFRESH_PATH,
   REPLAY_PATH,
+  PROPOSALS_PATH,
   REVIEW_PATH,
   STATUS_PATH,
   STRUCTURE_PATH,
@@ -62,6 +63,7 @@ import { PRODUCED_TEXT_CLAMP, shapeProduced } from '../lib/extract.js'
 import { countRetyped, readMemories as readCoreMemories } from '../lib/core/panel-read.js'
 import { CoreStore } from '../lib/core/store.js'
 import { buildStructure } from '../lib/structure.js'
+import { propose } from '../lib/core/proposals.js'
 import {
   BLOCK_LABEL_MAX,
   BLOCK_VALUE_MAX,
@@ -396,7 +398,7 @@ try {
     effect(fn) { return fn() },
     tools: { register(definition) { registeredTools.push(definition.name); return () => {} } },
   })
-  check('both memory tools register on the store', registeredTools.join(',') === 'memory_search,memory_add',
+  check('all four memory tools register on the store', registeredTools.join(',') === 'memory_search,memory_add,memory_propose,memory_pending',
     registeredTools.join(','))
 
   // A closed session is the one moment "this conversation is over" is known, so its
@@ -430,11 +432,11 @@ try {
     gateHandlers.length === 0, gateHandlers.map((h) => h.event).join(','))
 
   webChild.callback(childCtx)
-  check('all ten exact routes are registered',
+  check('all twelve exact routes are registered',
     routes.has(STATUS_PATH) && routes.has(REFRESH_PATH) && routes.has(BLOCKS_PATH)
     && routes.has(FLUSH_PATH) && routes.has(MEMORIES_PATH) && routes.has(MEMORY_PATH)
     && routes.has(FLAG_PATH) && routes.has(REVIEW_PATH) && routes.has(REPLAY_PATH)
-    && routes.has(STRUCTURE_PATH),
+    && routes.has(STRUCTURE_PATH) && routes.has(PROPOSALS_PATH),
     [...routes.keys()].join(', '))
 
   const call = async (path, method = 'GET', body = null, headers = { host: '127.0.0.1:19387' }) => {
@@ -448,7 +450,8 @@ try {
         if (event === 'end') handler()
       },
     }
-    await routes.get(path).handler(req, res)
+    // The route map is keyed by pathname; a caller may append a query string.
+    await routes.get(path.split('?')[0]).handler(req, res)
     return out
   }
 
@@ -563,6 +566,49 @@ try {
   })
   check('delete refuses a value', deleteWithValue.code === 400, deleteWithValue.body.error)
 
+  // ── the proposal queue: the only route that can change a block without a human
+  // typing the new value ─────────────────────────────────────────────────────
+  const proposalList = await call(`${PROPOSALS_PATH}?status=all`)
+  check('the proposal route lists a queue', proposalList.code === 200
+    && Array.isArray(proposalList.body.items) && proposalList.body.summary?.pending === 0,
+    `items=${proposalList.body.items?.length}`)
+
+  const unknownDecision = await call(PROPOSALS_PATH, 'POST', { id: 'prop_doesnotexist', action: 'approve' })
+  check('deciding an unknown proposal is a 404', unknownDecision.code === 404, unknownDecision.body.error)
+
+  const badDecision = await call(PROPOSALS_PATH, 'POST', { id: 'x', action: 'apply' })
+  check('the route refuses an action that is not approve/reject/rollback',
+    badDecision.code === 400, badDecision.body.error)
+
+  // A proposal written by the other half (same file, second connection) must be
+  // visible through the panel and approvable through it — this is the round trip
+  // the model relies on: propose via tool, approve via panel.
+  const proposer = new CoreStore(dbPath)
+  proposer.setBlock({ scopeType: 'user', scopeId: 'lenovo', label: 'proposed-block', value: '旧值。' })
+  const queued = propose(proposer, {
+    scope_type: 'user', scope_id: 'lenovo', label: 'proposed-block',
+    change_kind: 'rewrite', value: '新值。', proposer: 'manual', confidence: 0.9,
+  })
+  proposer.close()
+  check('a queued proposal is listed as pending',
+    queued.ok === true && (await call(`${PROPOSALS_PATH}?status=pending`)).body.summary.pending === 1,
+    queued.error ?? queued.id)
+
+  const approved = await call(PROPOSALS_PATH, 'POST', { id: queued.id, action: 'approve' })
+  const afterApprove = await call(STATUS_PATH)
+  check('approving applies the value and the prompt text picks it up',
+    approved.code === 200 && approved.body.proposal?.status === 'applied'
+    && afterApprove.body.blocks.some((b) => b.label === 'proposed-block' && b.value === '新值。'),
+    approved.body.error ?? approved.body.proposal?.status)
+  check('the applied block reaches the injection text',
+    contexts[0].text().includes('新值。'), 'injection text still shows the old value')
+
+  const rolledBack = await call(PROPOSALS_PATH, 'POST', { id: queued.id, action: 'rollback' })
+  const afterRollback = await call(STATUS_PATH)
+  check('rollback restores the previous value',
+    rolledBack.code === 200 && afterRollback.body.blocks.some((b) => b.label === 'proposed-block' && b.value === '旧值。'),
+    rolledBack.body.error ?? rolledBack.body.proposal?.status)
+
   // A read-only panel: the plugin keeps `writeBlock: null`, so the route 403s.
   const readOnlyChildren = []
   applyHost({ ...ctx, inject: (deps, cb) => readOnlyChildren.push({ deps, cb }) }, {
@@ -586,6 +632,23 @@ try {
     { writeHead(code) { readOnlyStatus.code = code }, end(payload) { readOnlyStatus.body = JSON.parse(payload) } },
   )
   check('the status payload tells the panel it is read-only', readOnlyStatus.body.writable === false)
+  // Approving writes a block, so a read-only panel must refuse the decision — and
+  // say why — rather than accept one it cannot apply.
+  const readOnlyProposal = { code: null, body: null }
+  await readOnlyRoutes.get(PROPOSALS_PATH).handler(
+    {
+      headers: { host: '127.0.0.1:19387' },
+      method: 'POST',
+      on(event, handler) {
+        if (event === 'data') handler(JSON.stringify({ id: 'prop_1', action: 'approve' }))
+        if (event === 'end') handler()
+      },
+    },
+    { writeHead(code) { readOnlyProposal.code = code }, end(payload) { readOnlyProposal.body = JSON.parse(payload) } },
+  )
+  check('panel.writes:false refuses to approve a proposal',
+    readOnlyProposal.code === 403 && /write half/.test(readOnlyProposal.body.error),
+    readOnlyProposal.body.error)
   const readOnlyFlush = { code: null, body: null }
   await readOnlyRoutes.get(FLUSH_PATH).handler(
     { headers: { host: '127.0.0.1:19387' }, method: 'POST' },

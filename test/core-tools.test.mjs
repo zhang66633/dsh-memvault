@@ -93,10 +93,10 @@ test('registerMemoryTools registers both and disposes them', (t) => {
     },
   }
   const dispose = registerMemoryTools(ctx, { store })
-  assert.deepEqual(events, ['register:memory_search', 'register:memory_add'])
+  assert.deepEqual(events, ['register:memory_search', 'register:memory_add', 'register:memory_propose', 'register:memory_pending'])
   dispose()
   assert.deepEqual(events, [
-    'register:memory_search', 'register:memory_add',
-    'dispose:memory_search', 'dispose:memory_add',
+    'register:memory_search', 'register:memory_add', 'register:memory_propose', 'register:memory_pending',
+    'dispose:memory_search', 'dispose:memory_add', 'dispose:memory_propose', 'dispose:memory_pending',
   ])
 })

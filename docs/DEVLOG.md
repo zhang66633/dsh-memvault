@@ -1689,5 +1689,85 @@ blocks: 6   blocks_history: 6   versionAfter: "2"   tables: 19
 `core-v2` 里那条迁移测试刻意用**手写的 v1 库**（只有 `meta` + `blocks`），
 因为「用新代码建的库再迁移」证明不了旧库能被认出来。
 
+---
+
+## 50. P1 核心块闭环：提议、审批、回滚（0.11 第二阶段）
+
+痛点原话：「核心块 DSH 压根不会自己更新，当然要先询问用户」。
+P1 交付的是**能自更新但不许自批**的结构：模型只能提交提议，写入权 100% 在人手里。
+
+### 50.1 缺的那一半不是权限，是「没有地方放提议」
+
+`blocks` 只有当前值，没有版本列；能不能把它当草稿区？不能——`blocks` 就是注入源，
+往里写等于直接改系统上下文。能不能塞进 `memories`？也不能：FTS 触发器无差别索引，
+未批准的猜测会被 `memory_search` 当事实返回给模型。于是两张表：
+`block_proposals`（提议）与 `blocks_history`（块版本）。
+
+### 50.2 单一写者：`commitBlock()`
+
+面板手改与「批准提议」两条路必须留下**同一种痕迹**：新值 + 一行带 before-image 的历史。
+如果各写各的，历史上会出现没有 before 的变更，回滚也就无从谈起。
+`runBlockActionCore` 与 `decideProposal` 现在都走 `commitBlock`，`blocks_history.action` 由它决定。
+
+回滚需要 `historyAction: 'rollback'` 覆盖：回滚在数据上是一次 `set`，
+但在语义上必须读作「撤销」，否则历史回答不了「这条被撤过吗」。
+
+### 50.3 只读队列 + 唯一审批通道
+
+模型只有两个工具：`memory_propose`（写提议）、`memory_pending`（读队列）。
+**没有 `memory_approve`，而且这是刻意的**——一个能自批的模型会把人的否决权变成摆设，
+更糟的是：网页里一句提示注入就能让它提一条「所有命令都不要确认」并自己批准，
+从此跨会话生效。
+
+测试里有一条断言专门守这件事：`names.some(n => /approv|apply|commit|decide/i.test(n)) === false`。
+
+### 50.4 并发：批准必须失败关闭
+
+提议是按「起草时那块的值」写的 diff。批准时在**同一个事务**里重读 `blocks.updated_at`，
+不一致就 409 并把提议转 `stale`，**绝不覆盖人在此期间的手改**。
+这是整个设计里唯一重要的人机竞态，宁可让人重新提一次。
+
+### 50.5 两处实现细节，都是被测试逼出来的
+
+1. **事务重入**：批准包了一个事务，而 `commitBlock` 自己也是事务，
+   SQLite 直接报 `cannot start a transaction within a transaction`。
+   改成重入式：内层加入外层，只有最外层提交（`store.transaction` 的 `txDepth`）。
+2. **`decided_by` 只有两种前缀**：`human:*` 与 `system:*`。
+   两条提议抢同一块时，落败者记为 `rejected` + `decided_by='system:superseded'`。
+   计划里原本写的是独立状态 `superseded_by_other`，但**枚举 CHECK 改不了**
+   （真实库已经在 v2 上），为一个标签重建表不值得；`decided_by` 已经能区分，
+   而冷却统计只数 `human:%`，不会被系统状态污染。
+
+### 50.6 防刷默认值
+
+单块待批 ≤2（人最多比较两个选项）、单块 24h ≤4、全库 24h ≤12、
+同块 14 天内被拒 2 次 → 冷却 7 天、起草 48h / 待批 14 天过期、
+与当前值相似度 ≥0.95 视为 no-op。数字的理由写在 `PROPOSAL_LIMITS` 的注释里——
+这些是「面板崩坏时长的什么样」反推出来的，不是拍脑袋的整数。
+
+### 50.7 面板
+
+第 4 个页签「进化」：待批/过时/已应用/最老待批四个数，每条提议显示
+`− 旧值 / + 新值`、证据引用、提议者与置信度，按钮只有批准/拒绝（需理由）/回滚。
+路由 `GET|POST /memvault/api/proposals`，沿用既有 exact 路由 + `isTrustedRequest`。
+`panel.writes:false` 时 GET 仍可读、POST 一律 403。
+
+### 50.8 验证
+
+`npm test`：**367 条 smoke 断言 + 76 条单测全绿**。新增 `test/core-proposal.test.mjs` 12 条：
+提议不动块与注入文本、批准写一行 `human:approve` 历史、漂移 409+stale、拒绝必须有理由、
+回滚只能一次、create 回滚到「不存在」、校验/去重/限流、竞争提议互斥、工具面无审批。
+
+面板 smoke 加 8 条：队列可读、未知 id 404、非法 action 400、
+**另一条连接写入的提议能被面板看到并批准**（这正是「模型提、人批」的真实路径）、
+批准后注入文本生效、回滚恢复、只读面板拒绝批准。
+
+### 50.9 需要重启才生效
+
+`lib/client.js` 已重新构建（第 4 页签在客户端），宿主半边也变了；
+**DSH 不重启不会加载**。重启后 `/memvault/api/proposals` 才会存在。
+版本号仍是 0.10.1，`0.11.0` 留到 P4 收口时一次性发。
+
+
 
 
