@@ -33,6 +33,7 @@ import {
   REPLAY_PATH,
   DOMAIN_PATH,
   KNOWLEDGE_PATH,
+  TIMELINE_PATH,
   PROPOSALS_PATH,
   REVIEW_PATH,
   STATUS_PATH,
@@ -458,12 +459,12 @@ try {
     gateHandlers.length === 0, gateHandlers.map((h) => h.event).join(','))
 
   webChild.callback(childCtx)
-  check('all fourteen exact routes are registered',
+  check('all fifteen exact routes are registered',
     routes.has(STATUS_PATH) && routes.has(REFRESH_PATH) && routes.has(BLOCKS_PATH)
     && routes.has(FLUSH_PATH) && routes.has(MEMORIES_PATH) && routes.has(MEMORY_PATH)
     && routes.has(FLAG_PATH) && routes.has(REVIEW_PATH) && routes.has(REPLAY_PATH)
     && routes.has(STRUCTURE_PATH) && routes.has(PROPOSALS_PATH) && routes.has(DOMAIN_PATH)
-    && routes.has(KNOWLEDGE_PATH),
+    && routes.has(KNOWLEDGE_PATH) && routes.has(TIMELINE_PATH),
     [...routes.keys()].join(', '))
 
   const call = async (path, method = 'GET', body = null, headers = { host: '127.0.0.1:19387' }) => {
@@ -708,6 +709,14 @@ try {
     JSON.stringify(health.body.retrievals))
   const knowledgeWrite = await call(KNOWLEDGE_PATH, 'POST', {})
   check('the knowledge plane is read-only', knowledgeWrite.code === 405, knowledgeWrite.body.error)
+
+  // ── flow timeline ─────────────────────────────────────────────────────────
+  const timeline = await call(TIMELINE_PATH)
+  check('the timeline merges real events from the store',
+    timeline.code === 200 && Array.isArray(timeline.body.events),
+    `events=${timeline.body.events?.length}`)
+  const timelineWrite = await call(TIMELINE_PATH, 'POST', {})
+  check('the timeline is read-only', timelineWrite.code === 405, timelineWrite.body.error)
 
   // A read-only panel: the plugin keeps `writeBlock: null`, so the route 403s.
   const readOnlyChildren = []
