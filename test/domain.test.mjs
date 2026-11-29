@@ -261,7 +261,7 @@ test('the tools refuse to activate an unapproved pack and clamp detail', async (
 
   const state = createDomainState()
   const tools = buildDomainTools({ store, state, detailChars: 500 })
-  assert.deepEqual(tools.map((tool) => tool.name), ['domain_activate', 'domain_deactivate', 'domain_detail'])
+  assert.deepEqual(tools.map((tool) => tool.name), ['domain_activate', 'domain_deactivate', 'domain_detail', 'domain_gate'])
 
   await assert.rejects(() => tools[0].execute({ domain_id: 'drafty' }), /only an approved/)
   const activated = await tools[0].execute({ domain_id: 'game', reason: 'working on the game' })

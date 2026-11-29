@@ -1858,6 +1858,97 @@ P2 的答案是**第二个 context 段**：没有适用的包时它返回空串�
 宿主半边（第二个 context、三个工具、一条路由）与客户端 bundle 都变了，**重启 DSH 才生效**。
 版本号仍 0.10.1，`0.11.0` 留到 P4。
 
+---
+
+## 52. P3 强制力：把「先查证」变成会拒绝的工具闸门（0.11 第四阶段）
+
+痛点原话：「游戏机制实现前先网络搜索，这个约束力太差」。P3 是这次改造里**唯一真正能拦住**的部分，
+也是唯一一个必须先把宿主契约读准再动手的部分。
+
+### 52.1 契约（从安装版源码读出来，不是记忆）
+
+```
+dsh-tools/lib/index.js:649  guard(guard)          → 返回 disposer，把守卫挂到当前 ctx 所在层
+dsh-tools/lib/index.js:657  checkGuards(exec)     → 逐个同步调用 guard(exec)，第一个返回非 undefined 的就是拒绝
+dsh-tools/lib/pipeline.js:402 decision.kind==='allow' ? checkGuards(exec) : decision
+                            拒绝 → materializeFinalResult({ isError: true, text: `Error: ${reason}` })
+```
+
+三条由此确定的事实：
+
+1. **同步**：守卫里不能 await、不能查库。所以 gate 状态必须由注入段那边**提前算好**放进内存。
+2. **在 pre-execute 与审批之后、dispatch 之前**：它比钩子更靠后，模型无法用「先斩后奏」绕过。
+3. **拒绝的产物是 error result**，不是静默丢弃——模型看得到原因，所以 reason 必须写成**可执行指令**
+   （「调 domain_gate 带 url 与 quote，再重试 write」），否则它只会重试同一个调用。
+
+### 52.2 证据模型：为什么不是 `{ satisfied: true }`
+
+让模型自报「我查过了」等于把闸门变成自我承诺。所以 `domain_gate` 要的是**可被人类复核的形状**：
+
+| 检查 | 默认 | 理由 |
+|---|---|---|
+| URL 可打开（http/https） | 必填 | `file://`、纯文本一律拒绝 |
+| 引用 ≥ 40 字符 | 40 | 短引用可以编，长引用必然来自文档；长度由包头按需收紧 |
+| 时间戳在 24h 内 | 24h | 半年前的查证不能为今天的实现背书 |
+| 未来时间戳拒绝 | — | 否则「2100 年查过」永久有效 |
+
+**不做网络请求**：只校验形状，不校验可达性。文档里写清楚这一点，别让「通过了 gate」被误读成
+「来源可信」。日志只存 URL 前 200 字符与引用长度，**不存引用原文**。
+
+### 52.3 键按包版本：改规则即作废旧证据
+
+`gateKey = domainId::gateId::version`。`upsertDomain` 每次改包都会 `version + 1`，
+所以更新一条红线后，之前为旧版本做的查证自动失效——规则变了，研究要重做。这是免费的：
+版本号本来为了审计存在。
+
+### 52.4 三个必须写下来的边界
+
+1. **只拦动作工具**：默认 `write / edit / apply_patch / memory_add`。**读工具绝不列入**——
+   否则 gate 会拦住它要求你去做的调研本身。
+2. **bash 只拦「看起来在写」的**：重定向、`tee`、`rm/mv/cp/mkdir/touch`、`sed -i`、
+   `npm install`、`git commit/push/merge/rebase`。`ls`、`git status`、`rg`、`npm test` 一律放行。
+   启发式必然有漏：换一种写法的 shell、PTC 里的原生 I/O，都拦不住。
+3. **冷状态放行**：守卫读的是注入段算好的 `state.openGates`；还没算过就是空，此时**允许**调用。
+   反过来（缓存空就拒绝一切）会让插件重启后的第一个动作莫名其妙失败，代价更大。
+   这是一个有意的 fail-open，注释与测试都写了。
+
+stale 的包 **不产生 gate**：过时的规则不该扣住工作——与注入层对 stale 的降级是同一条原则。
+
+### 52.5 注入里的一行提示
+
+gate 开着时，领域段末尾追加一行（默认 ≤240 字符）：
+`GATE OPEN [game/engine-docs]: … — action tools are refused until you call domain_gate …`。
+它和守卫**读同一份 `state.openGates`**，所以「注入说开着」与「守卫真的拒绝」不会互相矛盾。
+
+### 52.6 验证
+
+`npm test`：**378 条 smoke 断言 + 99 条单测全绿**。新增 `test/gate.test.mjs` 8 条：
+
+- URL 形状、引用长度、过期、未来时间戳各拒绝一次；
+- 动作工具被拦、**读工具 0 次被误拦**（这条是方向性的）；
+- bash 的 7 种写操作被识别、5 种读操作放行、关掉启发式后 bash 完全不管；
+- 版本升级后旧证据失效；draft/stale 不产生闸门；
+- 守卫在冷状态下放行；
+- 端到端：包里带 gate → 注入出现 GATE OPEN → `write` 被拒 → 调 `domain_gate` 成功 → 守卫放行 →
+  注入里的 GATE OPEN 消失；坏证据与未知 gate 分别报错。
+
+smoke 只断言「注册了 4 个领域工具 + 恰好 1 个守卫」以及冷状态放行——真实管线里的拒绝要重启后人工走一遍。
+
+### 52.7 尚未验证的一件事（诚实记录）
+
+真正的拒绝发生在 DSH 的 pipeline 里，而 smoke 用的是一个假 tools 服务。所以
+**「在真实会话里 write 被 guard 拦住」这件事本轮没有实测**。重启后可以这样验：
+批准 `game` 包（带 `engine-docs` gate）→ 在任意目录说「实现一个跳跃机制」→ 观察 write 是否被拒、
+reason 是否要求调 `domain_gate`。若没有被拒，先看面板注入里有没有 `GATE OPEN` 那一行
+——没有就说明包没被激活，而不是守卫没生效。
+
+### 52.8 起始数据
+
+`scripts/seed-domains.mjs` 给 `game`（engine-docs）与 `modeling`（export-check）两个包加了 gate，
+并新增 `--force` 以便覆盖既有草稿。真实库里四个包已刷新为带 gate 的 draft，**仍全部是 draft**：
+批准之前不会注入，也就不会拦任何东西。
+
+
 
 
 

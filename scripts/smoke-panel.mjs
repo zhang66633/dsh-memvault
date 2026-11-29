@@ -407,6 +407,25 @@ try {
   check('all four memory tools register on the store', registeredTools.join(',') === 'memory_search,memory_add,memory_propose,memory_pending',
     registeredTools.join(','))
 
+  // The domain half is a second child on the same service: four tools plus the one
+  // guard. The guard is the only part of this plugin that can refuse a call, so its
+  // presence is asserted on its own rather than inferred from the tool list.
+  const domainChild = children.filter((child) => child.deps.join(',') === 'tools')[1]
+  const domainTools = []
+  const guards = []
+  domainChild?.callback({
+    effect(fn) { return fn() },
+    tools: {
+      register(definition) { domainTools.push(definition.name); return () => {} },
+      guard(fn) { guards.push(fn); return () => {} },
+    },
+  })
+  check('four domain tools and exactly one guard register',
+    domainTools.join(',') === 'domain_activate,domain_deactivate,domain_detail,domain_gate' && guards.length === 1,
+    `${domainTools.join(',')} guards=${guards.length}`)
+  check('a guard with no computed gate allows the call (cold state fails open)',
+    guards[0]?.({ name: 'write', arguments: { path: 'x' } }) === undefined)
+
   // A closed session is the one moment "this conversation is over" is known, so its
   // window is handed over then instead of waiting for an idle timer it may never get.
   const disposedHandler = handlers.find((entry) => entry.event === 'session/disposed')?.handler

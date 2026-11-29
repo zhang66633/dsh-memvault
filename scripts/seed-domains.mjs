@@ -43,6 +43,14 @@ const PACKS = [
       fileMarkers: ['project.godot', 'Assets', 'ProjectSettings'],
       deps: ['phaser', 'three', 'pixi.js', 'godot'],
     },
+    // A gate, not a red line: the write tools are refused until the model records
+    // the document it read. Red lines are advice; this one has teeth.
+    gates: [{
+      id: 'engine-docs',
+      text: '实现游戏机制前先查目标引擎当前版本的官方文档（API 与物理/碰撞层配置）',
+      blocks: ['write', 'edit', 'apply_patch', 'memory_add'],
+      evidence: { requireUrl: true, minQuote: 40 },
+    }],
     redlines: ['不要在没查引擎版本的情况下替换 API', '物理相关改动必须给出 delta 处理'],
     sources: [
       { title: 'Godot docs: Physics introduction', url: 'https://docs.godotengine.org/en/stable/tutorials/physics/' },
@@ -86,6 +94,12 @@ const PACKS = [
       fileMarkers: ['scene.blend', 'model.blend'],
       deps: ['three', 'babylonjs'],
     },
+    gates: [{
+      id: 'export-check',
+      text: '导出前核对单位、法线与轴向约定，并把结论写进交付说明',
+      blocks: ['write', 'apply_patch'],
+      evidence: { requireUrl: true, minQuote: 40 },
+    }],
     redlines: ['导出前必须检查法线与单位', '轴向约定要写进交付说明'],
     sources: [{ title: 'Blender Manual: glTF 2.0 export' }],
   },
@@ -113,9 +127,10 @@ const PACKS = [
 ]
 
 function parseArgs(argv) {
-  const out = { apply: false, dbPath: DEFAULT_DB_PATH }
+  const out = { apply: false, force: false, dbPath: DEFAULT_DB_PATH }
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--apply') out.apply = true
+    else if (argv[i] === '--force') out.force = true
     else if (argv[i] === '--db') out.dbPath = argv[++i]
   }
   return out
@@ -133,8 +148,9 @@ const store = new CoreStore(args.dbPath)
 try {
   const existing = new Set(listDomains(store, { status: 'all' }).map((domain) => domain.domainId))
   for (const pack of PACKS) {
-    const state = existing.has(pack.domain_id) ? 'exists (skipped)' : (args.apply ? 'draft written' : 'would write draft')
-    if (args.apply && !existing.has(pack.domain_id)) {
+    const skip = existing.has(pack.domain_id) && !args.force
+    const state = skip ? 'exists (skipped)' : (args.apply ? 'draft written' : 'would write draft')
+    if (args.apply && !skip) {
       // `status: 'draft'` is load-bearing: seeding must not approve anything.
       const out = upsertDomain(store, { ...pack, status: 'draft' }, { proposer: 'script' })
       if (!out.ok) {
