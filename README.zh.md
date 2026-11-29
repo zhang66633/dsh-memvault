@@ -94,6 +94,13 @@ node scripts/import-core.mjs export.json ~/.dsh/memvault/memvault.db --apply
 node scripts/backfill-core.mjs ~/.dsh/memvault/memvault.db --project-dir <checkout> --apply
 ```
 
+### 从 0.10.x 升级
+
+- **重启 DSH。** 宿主与客户端都变了：宿主注册两个上下文贡献与五个领域工具，`lib/client.js` 已重建。
+- **库会自我迁移**到 schema v3（只做两个 `ALTER TABLE ADD COLUMN`）。在意这份文件的话先备份——`~/.dsh/memvault/` 里的这份是唯一副本。
+- **在 DSH 0.2.1 上**没有 `ctx.tools.guard()`，领域闸门在那里只能提示、不能拒绝；其余功能正常，插件会打一条警告而不是加载失败。
+- **配置不用改。** 若 patch 里还留着已删除的键（`dbPath`、`extract.pythonPath`、`extract.user/agent/run`），面板会把它列为「未声明的键」。
+
 ## 🏗️ 工作原理
 
 ```mermaid

@@ -94,6 +94,13 @@ node scripts/import-core.mjs export.json ~/.dsh/memvault/memvault.db --apply
 node scripts/backfill-core.mjs ~/.dsh/memvault/memvault.db --project-dir <checkout> --apply
 ```
 
+### Upgrading from 0.10.x
+
+- **Restart DSH.** Both halves changed: the host registers two context contributions and five domain tools, and `lib/client.js` was rebuilt.
+- **Your store migrates itself** to schema v3 on first open (two `ALTER TABLE ADD COLUMN`). Back it up first if you care about the file — the copy in `~/.dsh/memvault/` is the only one.
+- **On DSH 0.2.1** there is no `ctx.tools.guard()`, so domain gates are advisory there: you get the injected notice, not the refusal. Everything else works. The plugin logs one warning instead of failing to load.
+- **No config change is required.** If your patch still sets a removed key (`dbPath`, `extract.pythonPath`, `extract.user/agent/run`), the panel lists it as an ignored key.
+
 ## 🏗️ How it works
 
 ```mermaid
