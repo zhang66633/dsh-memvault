@@ -1001,10 +1001,18 @@ function StructureView({ onError }) {
       ),
     ),
 
+    // Folding: only scopes that are injected, or that hold real volume, stay
+    // expanded. A scope with no injected block and almost no memories is history,
+    // not structure — four of them used to render as four full cards.
     h('div', { style: S.grid },
-      (data.dimensions ?? []).filter((dim) => dim.values.length > 0).map((dim) =>
-        h(Card, { key: dim.key, title: `${dim.key} 维度（${dim.values.length}）` },
-          dim.values.slice(0, 8).map((value) => h('div', { key: value.id, style: S.block },
+      (data.dimensions ?? []).filter((dim) => dim.values.length > 0).map((dim) => {
+        const isMain = (value) => value.memories >= 10 || value.blocks.some((block) => block.injected)
+        const shown = dim.values.filter(isMain).slice(0, 8)
+        const folded = dim.values.filter((value) => !isMain(value))
+        const foldedMemories = folded.reduce((sum, value) => sum + value.memories, 0)
+        const foldedBlocks = folded.reduce((sum, value) => sum + value.blocks.length, 0)
+        return h(Card, { key: dim.key, title: `${dim.key} 维度（${dim.values.length}）` },
+          shown.map((value) => h('div', { key: value.id, style: S.block },
             h('div', { style: S.blockHead },
               h('span', { style: S.badge(C.idle) }, dim.key),
               h('span', { style: S.mono }, value.id),
@@ -1032,8 +1040,14 @@ function StructureView({ onError }) {
               )),
             ),
           )),
-        ),
-      ),
+          folded.length > 0 && h(Details, {
+            summary: `其他 ${folded.length} 个未注入/零散作用域（记忆 ${foldedMemories} · 块 ${foldedBlocks}）`,
+          },
+            folded.map((value) => h('div', { key: value.id, style: S.grid },
+              h(KV, { k: value.id, v: `记忆 ${value.memories} · 块 ${value.blocks.length}` }))),
+          ),
+        )
+      }),
     ),
 
     h(Card, { title: `关系图（${graph.nodes.length} 个节点 / ${graph.edges.length} 条边）` },
