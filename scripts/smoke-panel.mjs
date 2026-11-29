@@ -455,6 +455,13 @@ try {
     return out
   }
 
+  // The store file exists from the seeding above but nothing has opened it in this
+  // process yet — which is exactly the state after a DSH restart. The queue has to
+  // be readable then, or the panel shows an empty tab while proposals sit on disk.
+  const firstQueue = await call(`${PROPOSALS_PATH}?status=all`)
+  check('an existing store makes the queue readable before anything opens it',
+    firstQueue.code === 200 && firstQueue.body.unavailable !== true,
+    `unavailable=${firstQueue.body.unavailable}`)
   const first = await call(STATUS_PATH)
   check('GET status returns ok with real blocks',
     first.code === 200 && first.body.ok === true && first.body.read.blockCount === 2,
