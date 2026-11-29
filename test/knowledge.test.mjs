@@ -18,7 +18,7 @@ import { join } from 'node:path'
 
 import { CoreStore } from '../lib/core/store.js'
 import {
-  KNOWLEDGE_KINDS, RuleKnowledgeExtractor, knowledgeDedupeKey, knowledgeStats,
+  KNOWLEDGE_KINDS, RuleKnowledgeExtractor, knowledgeDedupeKey, knowledgeEvents, knowledgeStats,
   parseKnowledgeItems, rememberKnowledge,
 } from '../lib/core/knowledge.js'
 import { PROMOTION_LIMITS, findPromotionCandidates, promoteKnowledge } from '../lib/core/promotion.js'
@@ -215,6 +215,22 @@ test('promotion refuses to run without a target scope', (t) => {
   const out = promoteKnowledge(store, { target: {} })
   assert.equal(out.ok, false)
   assert.match(out.errors.join(' '), /scope/)
+})
+
+test('non-array events are answered with an empty list, not a throw', () => {
+  // The channel used to receive a count here and throw inside flatMap; the error was
+  // swallowed and the table stayed empty with no trace.
+  assert.deepEqual(knowledgeEvents(undefined), [])
+  assert.deepEqual(knowledgeEvents(3), [])
+  assert.deepEqual(knowledgeEvents('user/message'), [])
+  assert.deepEqual(knowledgeEvents([
+    { type: 'user/message' },
+    { type: 'turn/end' },
+    { type: 'assistant/message' },
+    { type: 'tool/call' },
+    { type: 'tool/result' },
+    { type: 'session' },
+  ]).map((event) => event.type), ['user/message', 'assistant/message', 'tool/call', 'tool/result'])
 })
 
 test('the six classes are exactly the six in the design', () => {

@@ -922,14 +922,22 @@ try {
 
     const deadline = Date.now() + 90_000
     let diagnostic = null
+    let knowledgeDiagnostic = null
     while (Date.now() < deadline) {
-      const last = loadState(windowState).diagnostics.at(-1)
-      if (last && Number(last.turns) === 2 && last.outcome !== undefined) { diagnostic = last; break }
+      const list = loadState(windowState).diagnostics ?? []
+      // The knowledge channel appends its own entry after the fact run, so the fact
+      // outcome is no longer necessarily the last one; scan for each by kind.
+      const fact = list.findLast?.((entry) => Number(entry.turns) === 2 && String(entry.outcome).startsWith('ok'))
+      const knowledge = list.findLast?.((entry) => String(entry.outcome).startsWith('knowledge'))
+      if (fact && knowledge) { diagnostic = fact; knowledgeDiagnostic = knowledge; break }
       await new Promise((resolve) => setTimeout(resolve, 500))
     }
     check('the window was extracted as ONE call covering both turns',
       diagnostic !== null && String(diagnostic.outcome).startsWith('ok'),
       JSON.stringify(diagnostic))
+    check('the knowledge channel reports its own outcome for the same window',
+      knowledgeDiagnostic !== null && /knowledge (added=\d+|skipped:)/.test(String(knowledgeDiagnostic.outcome)),
+      JSON.stringify(knowledgeDiagnostic))
     check('the window is cleared and the watermark advanced past both turns',
       Object.keys(loadState(windowState).pending).length === 0
       && loadState(windowState).watermarks.get('sess-window') === 4,
@@ -1426,7 +1434,8 @@ try {
     check('closing an armed session extracts its window and empties it',
       !afterClose.extract.window.pending.some((entry) => entry.sessionId === 'sess-close-test')
       && afterClose.extract.diagnostics.length > beforeClose
-      && /^(ok|skipped)/.test(afterClose.extract.diagnostics[0]?.outcome ?? ''),
+      // The knowledge channel adds a second entry with the same turn count, so the
+      && afterClose.extract.diagnostics.some((entry) => /^(ok|skipped)/.test(String(entry.outcome ?? ''))),
       JSON.stringify(afterClose.extract.diagnostics[0] ?? null))
 
     if (previousDb === undefined) delete process.env.DSH_MEMVAULT_CORE_DB
