@@ -19,7 +19,7 @@ import { join } from 'node:path'
 
 import { CoreStore } from '../lib/core/store.js'
 import {
-  DOMAIN_THRESHOLD, getDomain, listDomains, logDomainEvent, probeWorkspace,
+  DOMAIN_THRESHOLD, draftDomain, getDomain, listDomains, logDomainEvent, probeWorkspace,
   rankDomains, renderDomainIndex, renderShadow, scoreDomain, selectDomains,
   setDomainStatus, toDomain, touchDomain, upsertDomain,
 } from '../lib/domain.js'
@@ -261,7 +261,7 @@ test('the tools refuse to activate an unapproved pack and clamp detail', async (
 
   const state = createDomainState()
   const tools = buildDomainTools({ store, state, detailChars: 500 })
-  assert.deepEqual(tools.map((tool) => tool.name), ['domain_activate', 'domain_deactivate', 'domain_detail', 'domain_gate'])
+  assert.deepEqual(tools.map((tool) => tool.name), ['domain_activate', 'domain_deactivate', 'domain_detail', 'domain_gate', 'domain_draft'])
 
   await assert.rejects(() => tools[0].execute({ domain_id: 'drafty' }), /only an approved/)
   const activated = await tools[0].execute({ domain_id: 'game', reason: 'working on the game' })
@@ -283,4 +283,90 @@ test('a signal ring keeps only the tail', () => {
   const { text, tools } = ring.snapshot()
   assert.equal(text.length, 20)
   assert.match(tools, /tool-args/)
+})
+
+test('a tool-drafted pack is always a draft and needs a source', (t) => {
+  const store = openStore(t)
+  const noSource = draftDomain(store, { domain_id: 'godot-2d', index_text: '2D 物理用 CharacterBody2D。' })
+  assert.equal(noSource.ok, false)
+  assert.match(noSource.error, /source/)
+
+  const blankSource = draftDomain(store, {
+    domain_id: 'godot-2d', index_text: '2D 物理用 CharacterBody2D。', sources: [{ title: '  ' }],
+  })
+  assert.equal(blankSource.ok, false, 'a whitespace-only source is not a source')
+
+  const ok = draftDomain(store, {
+    domain_id: 'godot-2d',
+    index_text: '2D 物理用 CharacterBody2D。',
+    sources: [{ title: 'session-1f51fe9f', quote: '项目用 Godot 4' }],
+  })
+  assert.equal(ok.ok, true)
+  assert.equal(ok.domain.status, 'draft')
+  assert.match(ok.note, /human must approve/)
+
+  // Even if the caller asks for active, the writer downgrades it.
+  const forced = draftDomain(store, {
+    domain_id: 'godot-2d', index_text: 'x'.repeat(10), status: 'active', sources: [{ title: 'doc' }],
+  })
+  assert.equal(forced.domain.status, 'draft')
+})
+
+test('a tool may not rewrite an approved pack', (t) => {
+  const store = openStore(t)
+  upsertDomain(store, {
+    domain_id: 'godot-2d', index_text: '已批准的内容。', status: 'active', sources: [{ title: 'doc' }],
+  })
+  const refused = draftDomain(store, {
+    domain_id: 'godot-2d', index_text: '想偷偷改掉的注入内容。', sources: [{ title: 'doc' }],
+  })
+  assert.equal(refused.ok, false)
+  assert.match(refused.error, /approved/)
+  assert.equal(getDomain(store, 'godot-2d').indexText, '已批准的内容。')
+})
+
+test('the draft shelf refuses new packs when it is full', (t) => {
+  const store = openStore(t)
+  upsertDomain(store, { domain_id: 'one', index_text: 'a', status: 'draft' })
+  upsertDomain(store, { domain_id: 'two', index_text: 'b', status: 'draft' })
+  const refused = draftDomain(store, {
+    domain_id: 'three', index_text: 'c', sources: [{ title: 'doc' }],
+  }, { maxPacks: 2 })
+  assert.equal(refused.ok, false)
+  assert.equal(refused.status, 429)
+  assert.match(refused.error, /full/)
+  // Updating an existing draft is still allowed: the cap is on the shelf, not churn.
+  const updated = draftDomain(store, {
+    domain_id: 'one', index_text: 'a2', sources: [{ title: 'doc' }],
+  }, { maxPacks: 2 })
+  assert.equal(updated.ok, true)
+  assert.equal(updated.domain.indexText, 'a2')
+})
+test('domain_draft goes through the tool surface without gaining approval rights', async (t) => {
+  const store = openStore(t)
+  const state = createDomainState()
+  const tools = buildDomainTools({ store, state, config: { maxPacks: 20 } })
+  const draftTool = tools.find((tool) => tool.name === 'domain_draft')
+  assert.ok(draftTool, 'domain_draft must be registered')
+
+  const saved = await draftTool.execute({
+    domain_id: 'godot-2d',
+    name: 'Godot 2D',
+    index_text: '2D 物理用 CharacterBody2D。',
+    sources: [{ title: 'session-1f51fe9f', quote: '项目用 Godot 4' }],
+  })
+  assert.equal(saved.ok, true)
+  assert.equal(saved.status, 'draft')
+
+  // The approval tool does not exist, and the draft cannot activate itself.
+  assert.equal(tools.some((tool) => /approv/i.test(tool.name)), false)
+  await assert.rejects(
+    () => tools.find((tool) => tool.name === 'domain_activate').execute({ domain_id: 'godot-2d' }),
+    /only an approved/,
+  )
+
+  await assert.rejects(
+    () => draftTool.execute({ domain_id: 'godot-2d', index_text: 'no source' }),
+    /source/,
+  )
 })

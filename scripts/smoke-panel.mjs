@@ -422,8 +422,8 @@ try {
       guard(fn) { guards.push(fn); return () => {} },
     },
   })
-  check('four domain tools and exactly one guard register',
-    domainTools.join(',') === 'domain_activate,domain_deactivate,domain_detail,domain_gate' && guards.length === 1,
+  check('five domain tools and exactly one guard register',
+    domainTools.join(',') === 'domain_activate,domain_deactivate,domain_detail,domain_gate,domain_draft' && guards.length === 1,
     `${domainTools.join(',')} guards=${guards.length}`)
   check('a guard with no computed gate allows the call (cold state fails open)',
     guards[0]?.({ name: 'write', arguments: { path: 'x' } }) === undefined)
