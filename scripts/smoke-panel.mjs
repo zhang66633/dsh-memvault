@@ -32,6 +32,7 @@ import {
   REFRESH_PATH,
   REPLAY_PATH,
   DOMAIN_PATH,
+  KNOWLEDGE_PATH,
   PROPOSALS_PATH,
   REVIEW_PATH,
   STATUS_PATH,
@@ -457,11 +458,12 @@ try {
     gateHandlers.length === 0, gateHandlers.map((h) => h.event).join(','))
 
   webChild.callback(childCtx)
-  check('all thirteen exact routes are registered',
+  check('all fourteen exact routes are registered',
     routes.has(STATUS_PATH) && routes.has(REFRESH_PATH) && routes.has(BLOCKS_PATH)
     && routes.has(FLUSH_PATH) && routes.has(MEMORIES_PATH) && routes.has(MEMORY_PATH)
     && routes.has(FLAG_PATH) && routes.has(REVIEW_PATH) && routes.has(REPLAY_PATH)
-    && routes.has(STRUCTURE_PATH) && routes.has(PROPOSALS_PATH) && routes.has(DOMAIN_PATH),
+    && routes.has(STRUCTURE_PATH) && routes.has(PROPOSALS_PATH) && routes.has(DOMAIN_PATH)
+    && routes.has(KNOWLEDGE_PATH),
     [...routes.keys()].join(', '))
 
   const call = async (path, method = 'GET', body = null, headers = { host: '127.0.0.1:19387' }) => {
@@ -693,6 +695,19 @@ try {
   const shelf = await call(DOMAIN_PATH)
   check('the approved pack appears on the shelf',
     shelf.body.domains.some((pack) => pack.domainId === 'game' && pack.status === 'active'))
+
+  // ── knowledge health ──────────────────────────────────────────────────────
+  const health = await call(KNOWLEDGE_PATH)
+  check('the knowledge route reports an empty plane before anything was captured',
+    health.code === 200 && Array.isArray(health.body.kinds) && health.body.kinds.length === 0
+    && health.body.evidence === 0,
+    `kinds=${health.body.kinds?.length} evidence=${health.body.evidence}`)
+  check('the health payload carries retrieval rates and promotion counters',
+    typeof health.body.retrievals === 'object' && health.body.retrievals !== null
+    && typeof health.body.eligible === 'number' && typeof health.body.promotions === 'number',
+    JSON.stringify(health.body.retrievals))
+  const knowledgeWrite = await call(KNOWLEDGE_PATH, 'POST', {})
+  check('the knowledge plane is read-only', knowledgeWrite.code === 405, knowledgeWrite.body.error)
 
   // A read-only panel: the plugin keeps `writeBlock: null`, so the route 403s.
   const readOnlyChildren = []

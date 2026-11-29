@@ -1947,9 +1947,92 @@ reason 是否要求调 `domain_gate`。若没有被拒，先看面板注入里�
 `scripts/seed-domains.mjs` 给 `game`（engine-docs）与 `modeling`（export-check）两个包加了 gate，
 并新增 `--force` 以便覆盖既有草稿。真实库里四个包已刷新为带 gate 的 draft，**仍全部是 draft**：
 批准之前不会注入，也就不会拦任何东西。
+---
+
+## 53. P4 暗知识通道、retrievals 统计与晋升（0.11 第五阶段）
+
+四件事一起收口：**六类暗知识独立采集** → **检索统计** → **晋升产出提议** → **面板健康度**。
+这条链的意义是：知识不再只是「存下来」，而是能被用到、被计量、最后被人的一次批准固化进常驻块。
+
+### 53.1 为什么必须另开一条通道
+
+事实抽取的 prompt 问的是「关于这位用户有哪些长期事实」。拿它去读助手台词，
+生产环境抽出来过「智能体运行在 DSH 上」「模型是 deepseek-v4-flash」——**那次回归记在 §46**。
+六类暗知识要问的是完全不同的问题：为什么这样做、有什么隐性契约、踩过什么坑、哪里耦合、怎么定位的、有什么习惯。
+所以它有自己的 prompt、自己的字符预算（默认 8000，与事实通道的 6000 独立）、自己的开关。
+
+**复用**的部分只有 memories 表与检索链路：FTS、向量、RRF、supersede 一条都不用重写；
+knowledge 只加一行侧表（类别、层级、去重键、置信度、计数）。
+
+memory_type 没有新增枚举值：它是 v1 就有的三值 CHECK，为一个标签重建表不值得，
+真正的轴是 knowledge.kind。这一点与 P1 拒绝新增 superseded_by_other 是同一条取舍。
+
+### 53.2 同一洞见再来一次 = 更强的证据，不是第二条记录
+
+dedupe_key = sha1(kind + 规范化文本)，在 (scope_level, domain) 内唯一。
+重复出现时只做两件事：confidence = MAX(旧, 新)、追加一条 knowledge_evidence。
+于是「两处独立证据」是**真的两处**，而不是同一次对话自己复述两遍——
+晋升阈值里的 minSessions 就是靠这个才站得住。
+
+### 53.3 晋升：只数会到人手里的东西
+
+阈值（PROMOTION_LIMITS，每条都能被质疑）：
+
+| 条件 | 默认 | 回答的问题 |
+|---|---|---|
+| confidence | ≥0.8 | 抽取模型自己有多确定 |
+| evidence | ≥2 条 | 有没有独立佐证 |
+| 独立会话 | ≥2 | 是否同一段对话自说自话 |
+| used_count | ≥3 | 它有没有真的被检索用到过 |
+| refuted_count | 0 | 有没有被反驳过 |
+
+**只有 contract / persona 两类可晋升**：rationale / failure / solution / dependency 是长句、
+场景化，最适合在被检索到时出现；塞进每轮注入等于让预算为「偶尔成立」的规则付费。
+
+晋升的产物是**提议**（proposer='extract'，走 P1 的队列），不是写块——
+如果一个抽取器能自己改常驻块，P1 的「人是否决权的唯一持有者」就成了摆设。
+落点按类别固定为 learned-contract / learned-persona：已有块则追加一条 bullet（rewrite），
+没有则 create；块内已包含同一句时直接记为已晋升，不重复提。
+
+### 53.4 统计与飞轮的最后一条边
+
+etrievals 表在 P0 就有了（每次 memory_search 一行：hit / answerable / 通道计数 / 是否注入命中）。
+P4 把它变成可读的数字：7 天窗口的 total、hits、injected、answerable、refused、hitRate，
+外加按 kind 的 total/active/proposed/used/refuted、证据数、可晋升数、已晋升数。
+
+同时补上**飞轮缺的那条边**：memory_search 命中后对 knowledge 行 used_count + 1。
+只有命中的结果会加；普通事实没有 knowledge 行，UPDATE 影响 0 行，代价是一次空写。
+这是「被用到 → 才有资格晋升」的物理实现。
+
+### 53.5 schema v3 与两个被测试抓到的错误
+
+knowledge 需要两个新列（promoted_at、proposal_id），否则每次抽取都会把同一句重新提一次。
+用 ALTER TABLE ADD COLUMN 而不是新表：它不重写行，在有数据的库上是安全的。
+迁移按列存在性判断（PRAGMA table_info），因此在 v2 库上只加列、在全新库上什么都不做。
+
+两个错误：
+
+1. **scope_level 的 CHECK 把整条记录打成了 skip**。测试里手写的 item 用了 scope: 'user'，
+   而枚举是 global|domain|project；插入直接抛 SQLite 约束错误，被 catch 成「跳过」。
+   修法不是改测试，而是在 ememberKnowledge 里**先归一化**——调用方传错值应该降级，
+   不该让一条脏数据变成一条看不见的失败。
+2. **提议列名是 proposed_value**，测试按 alue 断言拿到 undefined。写测试时按记忆写列名
+   是这类错误的来源；已按 DDL 核对。
+
+### 53.6 验证
 
 
+pm test：**381 条 smoke 断言 + 112 条单测全绿**。新增 	est/knowledge.test.mjs 13 条：
+解析严格性（非数组报错、脏条目丢弃、置信度截断）、去重键、重复即证据、
+低置信度落 proposed、规则抽取器只在有标记时开口、统计各率、检索命中只给 knowledge 行加计数、
+晋升四道阈值、晋升只产生提议且不重复、已有块走 rewrite 追加、无目标作用域拒绝。
 
+smoke 新增：/memvault/api/knowledge 可读、载荷含 retrievals 与晋升计数、POST 回 405（只读）。
 
+**真实库已经迁移到 v3**：schema_version=3、knowledge 新列存在、6 个块 / 4 个领域包 / 0 条知识，
+重开一次迁移步骤为空（幂等）。
 
+### 53.7 需要重启
 
+宿主半边（知识通道、晋升、统计路由）与客户端（健康度卡片）都变了，**重启 DSH 才生效**。
+版本仍 0.10.1； .11.0 与 P5 面板重构一起收口。

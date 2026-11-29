@@ -35,6 +35,7 @@ const REVIEW_URL = '/memvault/api/review'
 const REPLAY_URL = '/memvault/api/replay'
 const PROPOSALS_URL = '/memvault/api/proposals'
 const DOMAIN_URL = '/memvault/api/domain'
+const KNOWLEDGE_URL = '/memvault/api/knowledge'
 const POLL_MS = 15000
 
 const C = {
@@ -152,6 +153,7 @@ function Details({ summary, children }) {
 
 /** Vector backfill: the only write that costs embedding calls, so it is explicit. */
 function VectorCard({ url }) {
+  const [knowledge, setKnowledge] = useState(null)
   const [busy, setBusy] = useState(false)
   const [line, setLine] = useState('')
   const call = async (apply) => {
@@ -380,6 +382,7 @@ function ReviewCard({ refreshToken, onChanged, onError }) {
   const [editing, setEditing] = useState(null)
   const [draft, setDraft] = useState('')
   const [extractor, setExtractor] = useState('inherit')
+  const [knowledge, setKnowledge] = useState(null)
   const [busy, setBusy] = useState(false)
 
   const load = () => {
@@ -1151,6 +1154,7 @@ function MemoriesView({ onError, initialIds = '' }) {
   const [ids, setIds] = useState(initialIds)
   const [onlyFlagged, setOnlyFlagged] = useState(false)
   const [onlyRetyped, setOnlyRetyped] = useState(false)
+  const [knowledge, setKnowledge] = useState(null)
   const [busy, setBusy] = useState(false)
   const [reviewToken, setReviewToken] = useState(0)
   const [query, setQuery] = useState({ q: '', type: '', limit: 20, offset: 0 })
@@ -1401,6 +1405,7 @@ function ProposalsView({ writable, onError }) {
   const [unavailable, setUnavailable] = useState(false)
   const [domains, setDomains] = useState([])
   const [injectedDomains, setInjectedDomains] = useState([])
+  const [knowledge, setKnowledge] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const [tick, setTick] = useState(0)
@@ -1409,13 +1414,15 @@ function ProposalsView({ writable, onError }) {
     let alive = true
     ;(async () => {
       try {
-        const [proposalRes, domainRes] = await Promise.all([
+        const [proposalRes, domainRes, knowledgeRes] = await Promise.all([
           fetch(`${PROPOSALS_URL}?status=all&limit=50`),
           fetch(DOMAIN_URL),
+          fetch(KNOWLEDGE_URL),
         ])
         const json = await proposalRes.json().catch(() => null)
         if (!proposalRes.ok || json?.ok !== true) throw new Error(`HTTP ${proposalRes.status}${json?.error ? ` · ${json.error}` : ''}`)
         const domainJson = await domainRes.json().catch(() => null)
+        const knowledgeJson = await knowledgeRes.json().catch(() => null)
         if (!alive) return
         setItems(Array.isArray(json.items) ? json.items : [])
         setSummary(json.summary ?? null)
@@ -1424,6 +1431,7 @@ function ProposalsView({ writable, onError }) {
           setDomains(Array.isArray(domainJson.domains) ? domainJson.domains : [])
           setInjectedDomains(Array.isArray(domainJson.active) ? domainJson.active : [])
         }
+        if (knowledgeJson?.ok === true) setKnowledge(knowledgeJson)
         setError(null)
       } catch (err) {
         if (alive) setError(String(err?.message ?? err))
@@ -1533,6 +1541,30 @@ function ProposalsView({ writable, onError }) {
         busy,
         onStatus: setDomainStatus,
       })),
+    // ── the six tacit classes ───────────────────────────────────────────────
+    h(Card, { title: '暗知识（六类）' },
+      knowledge === null || knowledge.unavailable === true
+        ? h('div', { style: S.toolMeta }, '还没有捕获到暗知识；它来自抽取通道，不是手写的。')
+        : h('div', null,
+          h('div', { style: S.grid },
+            h(KV, { k: '条目', v: (knowledge.kinds ?? []).reduce((sum, row) => sum + row.total, 0) }),
+            h(KV, { k: '证据', v: knowledge.evidence ?? 0 }),
+            h(KV, { k: '可晋升', v: knowledge.eligible ?? 0 }),
+            h(KV, { k: '已晋升', v: knowledge.promotions ?? 0 }),
+          ),
+          h('div', { style: S.grid, marginTop: '6px' },
+            h(KV, { k: `${knowledge.retrievals?.days ?? 7}天检索`, v: knowledge.retrievals?.total ?? 0 }),
+            h(KV, { k: '命中率', v: knowledge.retrievals?.hitRate === null || knowledge.retrievals?.hitRate === undefined
+              ? '—' : `${Math.round(knowledge.retrievals.hitRate * 100)}%` }),
+            h(KV, { k: '注入命中', v: knowledge.retrievals?.injected ?? 0 }),
+            h(KV, { k: '拒答', v: knowledge.retrievals?.refused ?? 0 }),
+          ),
+          (knowledge.kinds ?? []).length > 0 && h('div', { style: S.toolMeta, marginTop: '6px' },
+            knowledge.kinds.map((row) => `${row.kind} ${row.active}/${row.total}`).join('　')),
+        ),
+      h('div', { style: S.toolMeta, marginTop: '6px' },
+        '晋升只产生提议，不会直接写块；只有 contract / persona 两类可以晋升。'),
+    ),
   )
 }
 
@@ -1545,6 +1577,7 @@ function MemoryPanel() {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [writeError, setWriteError] = useState(null)
+  const [knowledge, setKnowledge] = useState(null)
   const [busy, setBusy] = useState(false)
 
   const load = async (force) => {
