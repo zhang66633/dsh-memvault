@@ -31,6 +31,7 @@ import {
   MEMORY_PATH,
   REFRESH_PATH,
   REPLAY_PATH,
+  DOMAIN_PATH,
   PROPOSALS_PATH,
   REVIEW_PATH,
   STATUS_PATH,
@@ -369,13 +370,18 @@ try {
   })
 
   check('plugin name matches the package', hostName === 'dsh-memvault', hostName)
-  check('a systemPrompt runtime context is registered',
-    contexts.length === 1 && contexts[0].name === 'memvault:core' && typeof contexts[0].text === 'function',
-    contexts.map((c) => c.name).join(','))
+  // Two contributions now: the human-approved core blocks (order 210) and the
+  // workspace-dependent domain segment (215). Both are functions, not strings.
+  check('both runtime contexts are registered, core first',
+    contexts.length === 2
+    && contexts[0].name === 'memvault:core' && contexts[0].order === 210
+    && contexts[1].name === 'memvault:domain' && contexts[1].order === 215
+    && contexts.every((c) => typeof c.text === 'function'),
+    contexts.map((c) => `\${'$'}{c.name}@\${'$'}{c.order}`).join(','))
   // Memory text is arbitrary prose and code: interpolation must be off or a
   // {{name}} inside a memory throws during assemble() and fails the request.
-  check('the injected context never interpolates prompt variables',
-    contexts[0].interpolate === false && contexts[0].required === true,
+  check('neither runtime context interpolates prompt variables',
+    contexts.every((c) => c.interpolate === false && c.required === true),
     JSON.stringify({ interpolate: contexts[0].interpolate, required: contexts[0].required }))
   const injected = contexts[0].text()
   check('the injected text carries both blocks and the attribution header',
@@ -424,19 +430,19 @@ try {
     extract: { enabled: false, statePath, projectDir: DEFAULT_EXTRACT.projectDir },
   })
   check('extraction off still registers the injection, the panel and the tools',
-    gateContexts.length === 1
-    && gateChildren.some((child) => child.deps.join(',') === 'tools')
+    gateContexts.length === 2
+    && gateChildren.filter((child) => child.deps.join(',') === 'tools').length >= 1
     && gateChildren.some((child) => child.deps.join(',') === 'webServer'),
     JSON.stringify(gateChildren.map((c) => c.deps)))
   check('extraction off registers no session observers',
     gateHandlers.length === 0, gateHandlers.map((h) => h.event).join(','))
 
   webChild.callback(childCtx)
-  check('all twelve exact routes are registered',
+  check('all thirteen exact routes are registered',
     routes.has(STATUS_PATH) && routes.has(REFRESH_PATH) && routes.has(BLOCKS_PATH)
     && routes.has(FLUSH_PATH) && routes.has(MEMORIES_PATH) && routes.has(MEMORY_PATH)
     && routes.has(FLAG_PATH) && routes.has(REVIEW_PATH) && routes.has(REPLAY_PATH)
-    && routes.has(STRUCTURE_PATH) && routes.has(PROPOSALS_PATH),
+    && routes.has(STRUCTURE_PATH) && routes.has(PROPOSALS_PATH) && routes.has(DOMAIN_PATH),
     [...routes.keys()].join(', '))
 
   const call = async (path, method = 'GET', body = null, headers = { host: '127.0.0.1:19387' }) => {
@@ -615,6 +621,59 @@ try {
   check('rollback restores the previous value',
     rolledBack.code === 200 && afterRollback.body.blocks.some((b) => b.label === 'proposed-block' && b.value === '旧值。'),
     rolledBack.body.error ?? rolledBack.body.proposal?.status)
+
+  // ── domain packs ──────────────────────────────────────────────────────────
+  const emptyShelf = await call(DOMAIN_PATH)
+  check('the domain route lists an empty shelf before anything is authored',
+    emptyShelf.code === 200 && Array.isArray(emptyShelf.body.domains) && emptyShelf.body.domains.length === 0,
+    `domains=${emptyShelf.body.domains?.length}`)
+  // The whole point of a separate segment: no packs, no bytes. This is what keeps
+  // the injection byte-identical to 0.10 on an install that never uses domains.
+  check('with no packs the domain segment is empty', contexts[1].text() === '',
+    JSON.stringify(contexts[1].text()))
+  check('status carries the domain summary',
+    (await call(STATUS_PATH)).body.domain !== null, 'domain summary missing')
+
+  const noSource = await call(DOMAIN_PATH, 'POST', {
+    action: 'upsert',
+    domain_id: 'game',
+    index_text: '游戏机制前先查引擎文档',
+    status: 'active',
+  })
+  check('a pack cannot be born active without a source', noSource.code === 400, noSource.body.error)
+
+  const drafted = await call(DOMAIN_PATH, 'POST', {
+    action: 'upsert',
+    domain_id: 'game',
+    name: '游戏',
+    index_text: '游戏机制前先查引擎文档',
+    status: 'draft',
+    signals: { keywords: ['游戏'], fileMarkers: ['project.godot'], pathGlobs: ['games'] },
+  })
+  check('a draft can be written without a source', drafted.code === 200 && drafted.body.domain?.status === 'draft',
+    drafted.body.error ?? drafted.body.domain?.status)
+
+  const activated = await call(DOMAIN_PATH, 'POST', {
+    action: 'status', domain_id: 'game', status: 'active',
+  })
+  check('approving a pack still needs a source', activated.code === 400, activated.body.error)
+
+  await call(DOMAIN_PATH, 'POST', {
+    action: 'upsert',
+    domain_id: 'game',
+    name: '游戏',
+    index_text: '游戏机制前先查引擎文档',
+    status: 'draft',
+    sources: [{ title: 'engine docs' }],
+    signals: { keywords: ['游戏'], fileMarkers: ['project.godot'], pathGlobs: ['games'] },
+  })
+  const packApproved = await call(DOMAIN_PATH, 'POST', { action: 'status', domain_id: 'game', status: 'active' })
+  check('a sourced pack can be approved', packApproved.code === 200 && packApproved.body.domain?.status === 'active',
+    packApproved.body.error ?? packApproved.body.domain?.status)
+
+  const shelf = await call(DOMAIN_PATH)
+  check('the approved pack appears on the shelf',
+    shelf.body.domains.some((pack) => pack.domainId === 'game' && pack.status === 'active'))
 
   // A read-only panel: the plugin keeps `writeBlock: null`, so the route 403s.
   const readOnlyChildren = []
