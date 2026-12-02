@@ -18,7 +18,7 @@ import { join } from 'node:path'
 
 import { CoreStore } from '../lib/core/store.js'
 import {
-  KNOWLEDGE_KINDS, RuleKnowledgeExtractor, knowledgeDedupeKey, knowledgeEvents, knowledgeStats,
+  KNOWLEDGE_KINDS, RuleKnowledgeExtractor, knowledgeDedupeKey, knowledgeEvents, knowledgeStats, shouldRunKnowledge,
   parseKnowledgeItems, rememberKnowledge,
 } from '../lib/core/knowledge.js'
 import { PROMOTION_LIMITS, findPromotionCandidates, promoteKnowledge } from '../lib/core/promotion.js'
@@ -235,4 +235,20 @@ test('non-array events are answered with an empty list, not a throw', () => {
 
 test('the six classes are exactly the six in the design', () => {
   assert.deepEqual(KNOWLEDGE_KINDS, ['rationale', 'contract', 'failure', 'dependency', 'solution', 'persona'])
+})
+
+test('the knowledge channel judges its own window, not the fact window', () => {
+  // Three days of real traffic looked like this: a 5-character user turn skips the
+  // fact channel, while the same window holds thousands of characters of assistant
+  // reasoning and tool output. The old gate returned before this channel ran at all.
+  const longAssistant = 'x'.repeat(1200)
+  assert.equal(shouldRunKnowledge({ knowledgeText: longAssistant }).run, true)
+  assert.equal(shouldRunKnowledge({ knowledgeText: '继续' }).run, false)
+  assert.match(shouldRunKnowledge({ knowledgeText: '继续' }).reason, /below 200/)
+
+  // The floor is configurable, and disabled wins over everything.
+  assert.equal(shouldRunKnowledge({ knowledgeText: 'x'.repeat(80), settings: { minChars: 50 } }).run, true)
+  assert.deepEqual(shouldRunKnowledge({ knowledgeText: longAssistant, settings: { enabled: false } }),
+    { run: false, reason: 'disabled' })
+  assert.equal(shouldRunKnowledge({ knowledgeText: '' }).reason, 'no transcript')
 })

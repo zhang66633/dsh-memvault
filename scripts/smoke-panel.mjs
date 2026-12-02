@@ -214,7 +214,6 @@ check('a missing host is refused', !isTrustedRequest({}))
     shapeMemoryRow({ id: 'm', memory: 'a', metadata: '{not json' }).metadata === null)
 }
 
-
 // ── review flags (plugin state, never the store) ────────────────────────────
 {
   check('a missing map normalises to an empty one',
@@ -1238,6 +1237,32 @@ try {
       rowsAfter === rowsBeforeReplay && replayIds.every((id) => originalIds.includes(id)),
       `original=${originalIds.join(',')} replay=${replayIds.join(',')} rows ${rowsBeforeReplay} -> ${rowsAfter}`)
 
+    // ── a terse user turn must still reach the six-class channel ─────────────
+    // Real traffic looks like this: "继续" skips the fact channel on length, while
+    // the same window holds thousands of characters of assistant prose. The channel
+    // used to inherit the fact gate and therefore never ran at all.
+    const terse = { id: 'sess-terse' }
+    onEvent(terse, { seq: 900, type: 'user/message', data: { content: [{ type: 'text', text: '继续' }] } })
+    onEvent(terse, {
+      seq: 901,
+      type: 'assistant/message',
+      data: { message: { content: [{ type: 'text', text: `因为旧实现只读用户文本，所以知识通道从来没有跑过。${'这段是助手推理，'.repeat(40)}` }] } },
+    })
+    onEvent(terse, { seq: 902, type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    const terseFlush = await ask(FLUSH_PATH, 'POST')
+    check('the terse window is handed over too',
+      terseFlush.code === 200 && terseFlush.body.flushed === 1, JSON.stringify(terseFlush.body))
+    const terseDeadline = Date.now() + 30_000
+    let terseKnowledge = null
+    while (Date.now() < terseDeadline) {
+      terseKnowledge = (loadState(windowState).diagnostics ?? [])
+        .findLast?.((entry) => String(entry.outcome).startsWith('knowledge'))
+      if (terseKnowledge) break
+      await new Promise((resolve) => setTimeout(resolve, 300))
+    }
+    check('a terse user turn still reaches the knowledge channel',
+      terseKnowledge !== null && !String(terseKnowledge.outcome).includes('no events'),
+      JSON.stringify(terseKnowledge))
     // ── setup facts: which file is actually behind the configured path ────────
     check('status reports the store file, and it exists for this run',
       (await hit(STATUS_PATH)).body.db?.exists === true
