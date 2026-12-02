@@ -69,7 +69,7 @@ dsh plugin --profile desktop add dsh-memvault
 | `extract.knowledge.enabled` | `true`——六类暗知识通道 |
 | `extract.knowledge.includeAssistant` / `includeTools` | `true` / `true`（事实通道保持关闭） |
 | `extract.knowledge.maxInputChars` | `8000`（与事实通道预算独立） |
-| `extract.knowledge.promotion.minUsed` / `minEvidence` | `3` / `2` |
+| `extract.knowledge.promotion.minUsed` / `minEvidence` | `1` / `2` |
 | `domain.enabled` / `maxDomains` | `true` / `2` |
 | `domain.indexChars` / `maxChars` / `refreshMs` | `480` / `1000` / `10000` |
 | `domain.probeDir` | `''`——留空则不做文件探测，只剩关键词、工具参数与显式激活 |

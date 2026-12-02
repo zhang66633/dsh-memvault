@@ -69,7 +69,7 @@ Requires DSH **0.2.1+**, verified against **0.2.2-rc.5** (`engines.dsh` names th
 | `extract.knowledge.enabled` | `true` — the six-class channel |
 | `extract.knowledge.includeAssistant` / `includeTools` | `true` / `true` (facts keep them off) |
 | `extract.knowledge.maxInputChars` | `8000` (independent of the fact budget) |
-| `extract.knowledge.promotion.minUsed` / `minEvidence` | `3` / `2` |
+| `extract.knowledge.promotion.minUsed` / `minEvidence` | `1` / `2` |
 | `domain.enabled` / `maxDomains` | `true` / `2` |
 | `domain.indexChars` / `maxChars` / `refreshMs` | `480` / `1000` / `10000` |
 | `domain.probeDir` | `''` — empty disables file evidence; only keywords, tool args and explicit activation apply |

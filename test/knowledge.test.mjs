@@ -252,3 +252,12 @@ test('the knowledge channel judges its own window, not the fact window', () => {
     { run: false, reason: 'disabled' })
   assert.equal(shouldRunKnowledge({ knowledgeText: '' }).reason, 'no transcript')
 })
+test('a single confirmed retrieval nominates a rule', () => {
+  // Pinned because the bottleneck was this number, not the knowledge itself: a model
+  // that rarely searches never reached 3, so capture produced no proposals at all.
+  assert.equal(PROMOTION_LIMITS.minUsed, 1)
+  // The guards that actually protect the prompt are untouched.
+  assert.equal(PROMOTION_LIMITS.minEvidence, 2)
+  assert.equal(PROMOTION_LIMITS.minSessions, 2)
+  assert.equal(PROMOTION_LIMITS.maxRefuted, 0)
+})
