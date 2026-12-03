@@ -2270,3 +2270,50 @@ promotion.minUsed 原本是 3。线上观察到的不是「知识不够」，而
 
 测试把默认值钉住（ssert.equal(PROMOTION_LIMITS.minUsed, 1)），防止以后有人悄悄调回去；
 两份 README 同步。**386 smoke + 126 单测全绿**。这个只在下次抽取/晋升时生效，需重启。
+
+---
+
+## 60. 复现：知识通道一直在跑，只是每次都抛错，而错误被吞了
+
+用生产 `.env`（`D:/Claude_code/memory/.env`）直接调一次六类 prompt，结果决定性：
+
+```
+status: 200   ms: 29611
+answer chars: 4520
+answer head: "We need answer user's request. Need extract tacit engineering knowledge…"
+parsed items: 3   ← 新解析器从这段「思考式」文本里提出了 3 条
+```
+
+### 60.1 三个叠加的事实
+
+1. **模型的答案不是纯 JSON**：它以推理过程开头，JSON 在中间/末尾。旧 `parseKnowledgeItems`
+   先 `JSON.parse` 整段 → 必然失败 → 抛错。
+2. **抛错被 `warnOnce` 吞掉**：`extractTranscript` 里两处 `try/catch` 只写日志，不写诊断，
+   于是面板显示「0 条」而没有任何解释——和 §55/§58 是同一类失败。
+3. **一次调用 29.6 秒**（连 4 行输入都这么慢）。真实窗口几千字符时很可能超过
+   `extract.timeoutMs`（默认 60s），同样以抛错结束。
+
+### 60.2 修法
+
+- `parseKnowledgeItems` 变**宽容包装、严格条目**：先剥围栏，再取第一段 `[...]`，
+  再接受 `{items:[…]}`；仍然拒绝无数组的答案，但错误信息带上答案开头 60 字符。
+- 两处 `catch` 改为 `recordKnowledgeFailure()`：写入 `diagnostics`（`knowledge failed: …`）
+  并设置 `lastKnowledge`。失败从"日志里的一行"变成"面板上的一条记录"。
+- 通道**无条件调用**：`enabled: false` 也会记一条 `skipped: disabled`，不再出现"零且无解释"。
+
+### 60.3 验证
+
+单测新增「围栏 / 前缀叙述 / {items}」三种包装都能解析，且纯文本仍然报错；
+smoke 与单测 **386 + 127 全绿**。
+
+### 60.4 教训（写进这里，避免第四次）
+
+「静默失败」在本项目已经出现三次：`turns` 类型错、`no events`、解析抛错。共同形态是
+**catch 只写日志**。规则：**任何被 catch 的抽取失败都必须落到 diagnostics**，因为面板是
+用户唯一能看见的地方。
+
+### 60.5 待确认
+
+重启后 flush 一次，看 `diagnostics` 里出现的是 `knowledge added=N` 还是
+`knowledge failed: <原因>`。若出现 timeout，则下一步给知识通道独立的超时预算
+（当前与事实通道共用 `MEMVAULT_EXTRACT_TIMEOUT_MS`）。

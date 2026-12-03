@@ -261,3 +261,15 @@ test('a single confirmed retrieval nominates a rule', () => {
   assert.equal(PROMOTION_LIMITS.minSessions, 2)
   assert.equal(PROMOTION_LIMITS.maxRefuted, 0)
 })
+test('a wrapped or narrated answer still yields items instead of losing the window', () => {
+  // Production models wrap JSON in fences, prefix it with a sentence, or answer with
+  // {items:[...]}. The strict parser threw on all three and the throw was swallowed,
+  // so three days of windows looked like "nothing to extract".
+  const item = { kind: 'contract', text: '交付必须带测试证据，不接受口头完成。', scope: 'project' }
+  const fenced = '好的，结果如下：\n\\\json\n' + JSON.stringify([item]) + '\n\\\\n以上。'
+  assert.equal(parseKnowledgeItems(fenced).length, 1)
+  assert.equal(parseKnowledgeItems('说明文字 ' + JSON.stringify([item])).length, 1)
+  assert.equal(parseKnowledgeItems(JSON.stringify({ items: [item] })).length, 1)
+  // Garbage still fails loudly: silence is the failure mode being fixed.
+  assert.throws(() => parseKnowledgeItems('完全没有 JSON'), /no JSON array/)
+})
