@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.11.1-4a6cf7">
+  <img alt="version" src="https://img.shields.io/badge/version-0.11.2-4a6cf7">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-30a46c">
   <img alt="runtime deps" src="https://img.shields.io/badge/runtime%20deps-zero-888">
   <img alt="node" src="https://img.shields.io/badge/node-%E2%89%A524.9-339933">
@@ -68,7 +68,8 @@ Requires DSH **0.2.1+**, verified against **0.2.2-rc.5** (`engines.dsh` names th
 | `extract.projectDir` / `env` | discovered `.env` directory / `{}` |
 | `extract.knowledge.enabled` | `true` — the six-class channel |
 | `extract.knowledge.includeAssistant` / `includeTools` | `true` / `true` (facts keep them off) |
-| `extract.knowledge.maxInputChars` | `8000` (independent of the fact budget) |
+| `extract.knowledge.maxInputChars` / `minChars` | `8000` / `200` (independent of the fact budget) |
+| `extract.knowledge.timeoutMs` | `180000` — its own call budget; a 1.9k-character window measured 88s |
 | `extract.knowledge.promotion.minUsed` / `minEvidence` | `1` / `2` |
 | `domain.enabled` / `maxDomains` | `true` / `2` |
 | `domain.indexChars` / `maxChars` / `refreshMs` | `480` / `1000` / `10000` |
@@ -93,6 +94,11 @@ memvault export --from data/memvault.db --out export.json
 node scripts/import-core.mjs export.json ~/.dsh/memvault/memvault.db --apply
 node scripts/backfill-core.mjs ~/.dsh/memvault/memvault.db --project-dir <checkout> --apply
 ```
+
+### Upgrading from 0.11.0
+
+- **The knowledge channel works now.** It had never completed a call (wrong argument shape → HTTP 400, swallowed), so a store that showed zero entries is expected to start filling after a restart. Its first flush can take up to three minutes: the six-class pass has its own 180-second budget because a real window measured 88 seconds.
+- **Proposals may appear sooner** — one retrieval now nominates a rule, though two evidence rows across two sessions are still required.
 
 ### Upgrading from 0.10.x
 

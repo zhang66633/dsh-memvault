@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.11.1-4a6cf7">
+  <img alt="version" src="https://img.shields.io/badge/version-0.11.2-4a6cf7">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-30a46c">
   <img alt="runtime deps" src="https://img.shields.io/badge/runtime%20deps-zero-888">
   <img alt="node" src="https://img.shields.io/badge/node-%E2%89%A524.9-339933">
@@ -68,7 +68,8 @@ dsh plugin --profile desktop add dsh-memvault
 | `extract.projectDir` / `env` | 自动发现的 `.env` 目录 / `{}` |
 | `extract.knowledge.enabled` | `true`——六类暗知识通道 |
 | `extract.knowledge.includeAssistant` / `includeTools` | `true` / `true`（事实通道保持关闭） |
-| `extract.knowledge.maxInputChars` | `8000`（与事实通道预算独立） |
+| `extract.knowledge.maxInputChars` / `minChars` | `8000` / `200`（与事实通道预算独立） |
+| `extract.knowledge.timeoutMs` | `180000`——独立调用预算；实测 1.9k 字符窗口耗时 88 秒 |
 | `extract.knowledge.promotion.minUsed` / `minEvidence` | `1` / `2` |
 | `domain.enabled` / `maxDomains` | `true` / `2` |
 | `domain.indexChars` / `maxChars` / `refreshMs` | `480` / `1000` / `10000` |
@@ -93,6 +94,11 @@ memvault export --from data/memvault.db --out export.json
 node scripts/import-core.mjs export.json ~/.dsh/memvault/memvault.db --apply
 node scripts/backfill-core.mjs ~/.dsh/memvault/memvault.db --project-dir <checkout> --apply
 ```
+
+### 从 0.11.0 升级
+
+- **知识通道现在真的会跑**。它此前从未成功调用过（参数形状错 → HTTP 400，被吞掉），所以 Store 里显示 0 条是预期的；重启后会开始积累。首次 flush 可能需要长达三分钟：六类通道有独立的 180 秒预算（实测单窗 88 秒）。
+- **提议会更早出现**——检索一次即可提名，但仍需两条证据、跨两个会话。
 
 ### 从 0.10.x 升级
 
