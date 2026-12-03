@@ -18,7 +18,7 @@ import { join } from 'node:path'
 
 import { CoreStore } from '../lib/core/store.js'
 import {
-  KNOWLEDGE_KINDS, RuleKnowledgeExtractor, knowledgeDedupeKey, knowledgeEvents, knowledgeStats, shouldRunKnowledge,
+  KNOWLEDGE_KINDS, LLMKnowledgeExtractor, RuleKnowledgeExtractor, knowledgeDedupeKey, knowledgeEvents, knowledgeStats, shouldRunKnowledge,
   parseKnowledgeItems, rememberKnowledge,
 } from '../lib/core/knowledge.js'
 import { PROMOTION_LIMITS, findPromotionCandidates, promoteKnowledge } from '../lib/core/promotion.js'
@@ -272,4 +272,38 @@ test('a wrapped or narrated answer still yields items instead of losing the wind
   assert.equal(parseKnowledgeItems(JSON.stringify({ items: [item] })).length, 1)
   // Garbage still fails loudly: silence is the failure mode being fixed.
   assert.throws(() => parseKnowledgeItems('完全没有 JSON'), /no JSON array/)
+})
+test('the extractor speaks the chat client contract', async () => {
+  // This is the bug that kept the table at zero for five days: the extractor called
+  // complete({ messages: [...] }) while ChatClient takes (messages, opts). The shape
+  // was wrong on every call, the endpoint answered HTTP 400, and the catch swallowed
+  // it. A fake client pins the calling convention better than any prompt test.
+  const calls = []
+  const client = {
+    async complete(messages) { calls.push(messages); return '[]' },
+  }
+  const extractor = new LLMKnowledgeExtractor(client)
+  await extractor.extract([{ role: 'user', content: '一些转写文本' }])
+  assert.equal(calls.length, 1)
+  assert.ok(Array.isArray(calls[0]), 'complete must receive the messages array itself')
+  assert.equal(calls[0][0].role, 'system')
+  assert.equal(calls[0][1].role, 'user')
+})
+
+test('a reasoning-only answer is repaired into items instead of failing', async () => {
+  const draft = 'We need answer user request. The array is: ' +
+    JSON.stringify([{ kind: 'contract', text: '交付必须带测试证据。', scope: 'project' }])
+  const answers = ['We need answer user request. Reasoning first, JSON later.', draft]
+  const client = {
+    calls: 0,
+    async complete(messages) {
+      assert.ok(Array.isArray(messages))
+      this.calls += 1
+      return answers[this.calls - 1]
+    },
+  }
+  const extractor = new LLMKnowledgeExtractor(client)
+  const items = await extractor.extract([{ role: 'user', content: '一些转写文本' }])
+  assert.equal(client.calls, 2, 'the repair call is the second one')
+  assert.equal(items.length, 1)
 })
