@@ -2373,10 +2373,13 @@ const MEMORY_TOOL_VIEWS = {
  * @param ctx - client root context.
  */
 function apply(ctx) {
-  const locale = ctx.locale ?? ctx.get?.('locale')
-  if (locale && typeof ctx.effect === 'function') {
-    ctx.effect(() => locale.register('memvault', LOCALE), 'memvault: locale dictionaries')
-    t = locale.bind('memvault')
+  let locale = null
+  try { locale = ctx.get?.('locale') ?? null } catch { /* locale is optional on older hosts */ }
+  if (locale && typeof locale.register === 'function' && typeof locale.bind === 'function' && typeof ctx.effect === 'function') {
+    try {
+      ctx.effect(() => locale.register('memvault', LOCALE), 'memvault: locale dictionaries')
+      t = locale.bind('memvault')
+    } catch { /* locale failure must not prevent the memory panel from registering */ }
   }
   const localized = (Component) => function LocalizedComponent(props) {
     const [, setRevision] = useState(0)

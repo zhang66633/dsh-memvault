@@ -2469,3 +2469,28 @@ items: 3
 - 顶部刷新通过 `refreshToken` 同步结构/浏览/进化/总览子视图；Board 读取错误回到读错误通道；并行 GET 非 2xx 不再静默。
 - UX 复复核：**未发现新增 P0/P1**，bundle 同步，client-board 10/10。
 - 仍保留的 P2：完整 UI 本地化、图形键盘操作、共享轮询退避、scope 筛选、review provenance N+1。
+
+### 62.11 重启后记忆页签缺失：locale 注入保护
+
+**现象**：重启后宿主与 `/memvault/api/status` 正常（未认证 401），但会话页签没有“记忆”。
+
+**根因**：桌面 DevTools 控制台明确报错：
+
+```text
+dsh-memvault: Failed: cannot get property "locale" without inject
+```
+
+客户端 `apply()` 直接读取 `ctx.locale`，而插件只声明了 `inject: ['slots']`。Cordis 对未注入服务直接抛错，导致 locale 初始化中断，后续 `conversation.view` 注册没有执行。单测替身没有复现 Cordis 的 proxy 注入保护，因此此前全绿仍漏掉了真实宿主错误。
+
+**修复**：
+
+- 只通过 `ctx.get('locale')` 读取可选 locale，不再直接访问 `ctx.locale`。
+- locale 注册失败时保留中文回退，绝不能阻止记忆页签注册。
+- 回归测试使用 Proxy 在读取 `locale` 时抛出真实错误，确保以后不会退回直接访问。
+
+**真实验收**：
+
+- 重载后 UIAutomation 页签列表出现“记忆”。
+- 面板真实渲染：注入 829 字符 / 4 块，暗知识 56，流程时间线正常。
+- 清空控制台后切换“对话 → 记忆”重渲染，控制台无新增错误。
+- 证据截图：[panel-0.12-board.png](screenshots/panel-0.12-board.png)。

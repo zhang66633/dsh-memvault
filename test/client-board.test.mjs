@@ -121,18 +121,26 @@ test('the client registers bilingual copy and follows the active locale', () => 
   const { plugin } = loadBundle()
   let dictionaries = null
   const labels = []
-  plugin.apply({
-    locale: {
-      register(_namespace, dicts) { dictionaries = dicts; return () => {} },
-      bind() { return (key) => dictionaries?.en?.[key] ?? key },
-      subscribe() { return () => {} },
-    },
+  const locale = {
+    register(_namespace, dicts) { dictionaries = dicts; return () => {} },
+    bind() { return (key) => dictionaries?.en?.[key] ?? key },
+    subscribe() { return () => {} },
+  }
+  const base = {
+    get(name) { if (name === 'locale') return locale; return undefined },
     effect(fn) { return fn() },
     slots: {
       inject: (_name, callback) => callback(),
       register: (registration) => { if (typeof registration.label === 'function') labels.push(registration.label()); return () => {} },
     },
+  }
+  const ctx = new Proxy(base, {
+    get(target, property, receiver) {
+      if (property === 'locale') throw new Error('cannot get property "locale" without inject')
+      return Reflect.get(target, property, receiver)
+    },
   })
+  plugin.apply(ctx)
   assert.equal(dictionaries.zh.tabMemory, '记忆')
   assert.equal(dictionaries.en.tabMemory, 'Memory')
   assert.deepEqual(labels, ['Memory', 'MemVault memory bridge'])
