@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.11.2-4a6cf7">
+  <img alt="version" src="https://img.shields.io/badge/version-0.12.0-4a6cf7">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-30a46c">
   <img alt="runtime deps" src="https://img.shields.io/badge/runtime%20deps-zero-888">
   <img alt="node" src="https://img.shields.io/badge/node-%E2%89%A524.9-339933">
@@ -43,8 +43,11 @@ MCP is pull-only, so "memory is already loaded" can never come from a server. Th
 | ✍️ **The model may draft packs** | `domain_draft` writes `draft` only, needs a source, and can never rewrite an approved pack |
 | ⛔ **Gates that actually refuse** | until `domain_gate` records a url + a ≥40-char quote, write/edit/apply_patch/memory_add are refused by the tool pipeline. Read tools are never blocked |
 | 🕸️ **Six tacit classes** | rationale · contract · failure · dependency · solution · persona — own prompt, own budget; repeats become evidence, and promotion ends at a proposal |
-| 📊 **A board** | four numbers, a knowledge map, and the flow that produced them |
-| 🃏 **Native tool cards** | `memory_search` / `memory_add` render their own conversation cards |
+| 📊 **A board** | four numbers, a knowledge map, and a bounded/filterable flow with date groups and a full timeline drawer |
+| 🌐 **Bilingual & accessible** | complete zh/en copy, locale-aware dates, keyboard-operated knowledge/relation graphs |
+| 🧭 **Scoped browse** | user/agent/run filters with a fixed current-scope badge |
+| 🧬 **Session read models** | optional host-only `memvault.signals` / `memvault.window` projections; JSON outbox remains durable |
+| 🃏 **Native tool cards** | `memory_search` / `memory_add` render their own conversation cards, including hidden-result expansion |
 | 🪶 **Zero deps** | `node:sqlite` + hand-written client bundle |
 
 ## 🚀 Install
@@ -100,6 +103,14 @@ node scripts/import-core.mjs export.json ~/.dsh/memvault/memvault.db --apply
 node scripts/backfill-core.mjs ~/.dsh/memvault/memvault.db --project-dir <checkout> --apply
 ```
 
+### Upgrading from 0.11.x
+
+- Back up `~/.dsh/memvault/memvault.db` (including WAL) and `~/.dsh/storages/dsh-memvault-state.json` first.
+- 0.12 keeps schema v4 and does not rebuild or rewrite memory tables. Existing blocks, memories, embeddings, knowledge, evidence and review flags remain in place.
+- Legacy session-keyed pending windows normalize to `sessionId@seq` idempotently.
+- SessionProjections are optional live read models; the JSON outbox remains the crash-recovery source of truth.
+- Restart DSH after upgrading, then verify the Memory tab and `/memvault/api/status`.
+
 ### Upgrading from 0.11.0
 
 - **The knowledge channel works now.** It had never completed a call (wrong argument shape → HTTP 400, swallowed), so a store that showed zero entries is expected to start filling after a restart. Its first flush can take up to three minutes: the six-class pass has its own 180-second budget because a real window measured 88 seconds.
@@ -137,7 +148,7 @@ flowchart LR
 
 ## 🧪 Verification
 
-`npm test` — **383 smoke assertions + 175 unit tests**. Live: `/memvault/api/status` shows the last outcomes; `/memvault/api/{proposals,domain,knowledge,timeline}` are read-only views; replay via `POST /memvault/api/replay`; recall via `memory_search`.
+`npm test` — **383 smoke assertions + 199 unit tests**. Live: `/memvault/api/status` shows the last outcomes; `/memvault/api/{proposals,domain,knowledge,timeline}` are read-only views; replay via `POST /memvault/api/replay`; recall via `memory_search`.
 
 The panel is rendered in tests too: the built bundle is loaded through the same `window.__ModuleLoader__` path the host uses, so a layout crash fails `npm test` instead of showing a blank tab after a restart.
 

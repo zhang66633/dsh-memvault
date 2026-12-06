@@ -2494,3 +2494,52 @@ dsh-memvault: Failed: cannot get property "locale" without inject
 - 面板真实渲染：注入 829 字符 / 4 块，暗知识 56，流程时间线正常。
 - 清空控制台后切换“对话 → 记忆”重渲染，控制台无新增错误。
 - 证据截图：[panel-0.12-board.png](screenshots/panel-0.12-board.png)。
+
+---
+
+## 63. 2026-12-06：0.12 P2 + C 运行时重构
+
+### 63.1 迁移前备份与无损验证
+
+- 真实库备份：`C:\Users\lenovo\.dsh\memvault\backups\pre-0.12-2026-12-06T02-53-50-242Z`。
+- 基线：schema 4；memories/current 619；history 1167；embeddings 563；blocks 7；knowledge/evidence 56/56；domains 1。
+- DB SHA-256：`98cfa918d4040f0eee6a31a03337f127f260ede963fe9bb7566e9b6f74ee1fdc`。
+- state SHA-256：`030cf20baabf395dd5d03bd7fc91c34676684feb91c6104588086940b64bb204`。
+- 将备份复制到 TEMP 后用新 `CoreStore` 打开：前后 counts、schema、核心块逐字集合 SHA-256 完全一致。
+
+### 63.2 宿主运行时拆分
+
+新增 `lib/runtime/`：
+
+- `events.js`：Session 事件文本、subagent 判定、信号/窗口投影 fold。
+- `projections.js`：可选 `memvault.signals` 与 `memvault.window` host-only SessionProjections。
+- `state.js`：pending 规范化、稳定 window id、完整状态文档持久化。
+- `domain-session.js`：按 Session 隔离的领域 registry 与面板摘要。
+- `window-outbox.js`：queued/running/retry/failed 合并、精确清理与摘要。
+- `panel-reader.js`：时间线只读聚合。
+
+`lib/index.js` 只保留组装、生命周期与路由编排；JSON outbox 仍是 durable write-ahead log，投影只承担 live read model。领域 active/gate 是工具驱动状态，不是事件日志纯函数，因此保留 Session registry，不强行投影。
+
+### 63.3 P2 后端
+
+- review provenance 改为单连接批量读取，消除每项 3 次查询 + N 次连接。
+- 批量结果与单条读取在缺失 memory、history、relations 上保持同一 shape。
+- scope 筛选 UI 由客户端重构同步接入现有 user/agent/run 查询参数。
+
+### 63.4 当前验证
+
+- 宿主侧回归：**167/167 通过**。
+- 新增 runtime/provenance 回归覆盖投影 fold、旧 state 幂等迁移、outbox 合并/清理、领域 Session 隔离、批量 provenance。
+- 客户端 P2 已完成；真实宿主升级验收与发布见 63.5。
+
+### 63.5 0.12 全量回归与真实宿主验收
+
+- `npm test`：**383 smoke + 199 单测全绿**。
+- 客户端：流转默认 10、类型过滤、日期分组、+20/上限 200、完整抽屉；共享 poller 可见性/in-flight/abort/1-2-4-8-15 退避；完整 zh/en + Intl；键盘按钮列表；user/agent/run 筛选。
+- 真实宿主重载：`application=applied`；未认证 status 仍为 **401**；记忆页签正常。
+- SessionProjections checkpoint 实际出现 `memvault.signals` 与 `memvault.window`，`ver=1`，窗口投影已记录 `completedTurns/lastSeq/lastAt`。
+- 真实库升级：schema 保持 **4**；memories 619 → 622、knowledge 56 → 59，来自两个恢复窗口的正常抽取；blocks 保持 7。
+- 核心块逻辑 SHA-256 与升级前完全一致。
+- 备份对比：619 个 baseline memory 全部存在；1167 条 baseline history 全量保留；56 个 knowledge、563 个 embedding 均无缺失。
+- `npm pack --dry-run`：**653,708 bytes / 83 files**。
+- 桌面截图：[panel-0.12-board.png](screenshots/panel-0.12-board.png)。

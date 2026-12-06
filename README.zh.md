@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.11.2-4a6cf7">
+  <img alt="version" src="https://img.shields.io/badge/version-0.12.0-4a6cf7">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-30a46c">
   <img alt="runtime deps" src="https://img.shields.io/badge/runtime%20deps-zero-888">
   <img alt="node" src="https://img.shields.io/badge/node-%E2%89%A524.9-339933">
@@ -43,8 +43,11 @@ MCP 只能拉不能推，所以「记忆已经加载好」不可能靠服务端�
 | ✍️ **模型可以起草包** | `domain_draft` 只能写 `draft`、必须有来源、永远不能改写已批准的包 |
 | ⛔ **会拒绝的闸门** | 未通过 `domain_gate` 记录 url + ≥40 字符引用前，write/edit/apply_patch/memory_add 被工具管线拒绝；读工具永不拦 |
 | 🕸️ **六类暗知识** | 原因 · 契约 · 失败 · 依赖 · 解法 · 习惯 —— 独立 prompt、独立预算；重复出现变成更强证据，晋升只产出提议 |
-| 📊 **一块看板** | 四个数、一张知识网络、一条流转时间线 |
-| 🃏 **原生工具卡片** | `memory_search` / `memory_add` 在会话里渲染自己的卡片 |
+| 📊 **一块看板** | 四个数、一张知识网络，以及限量、可过滤、按日期分组的流转与完整时间线抽屉 |
+| 🌐 **双语与可访问性** | 完整中英文、按 locale 格式化日期，知识网络/关系图支持键盘操作 |
+| 🧭 **作用域浏览** | user/agent/run 筛选与固定当前作用域 badge |
+| 🧬 **Session read model** | 可选 host-only `memvault.signals` / `memvault.window` 投影；JSON outbox 仍负责持久恢复 |
+| 🃏 **原生工具卡片** | `memory_search` / `memory_add` 在会话里渲染自己的卡片，支持展开隐藏结果 |
 | 🪶 **零运行时依赖** | `node:sqlite` + 手写客户端 bundle |
 
 ## 🚀 安装
@@ -98,6 +101,14 @@ node scripts/import-core.mjs export.json ~/.dsh/memvault/memvault.db --apply
 node scripts/backfill-core.mjs ~/.dsh/memvault/memvault.db --project-dir <checkout> --apply
 ```
 
+### 从 0.11.x 升级
+
+- 先备份 `~/.dsh/memvault/memvault.db`（含 WAL）与 `~/.dsh/storages/dsh-memvault-state.json`。
+- 0.12 保持 schema v4，不重建、不重写记忆表；核心块、记忆、向量、知识、证据与复核标记原地保留。
+- 旧版按 sessionId 存储的 pending 窗口会幂等规范化为 `sessionId@seq`。
+- SessionProjections 只是可选 live read model；JSON outbox 仍是崩溃恢复源。
+- 升级后重启 DSH，检查“记忆”页签与 `/memvault/api/status`。
+
 ### 从 0.11.0 升级
 
 - **知识通道现在真的会跑**。它此前从未成功调用过（参数形状错 → HTTP 400，被吞掉），所以 Store 里显示 0 条是预期的；重启后会开始积累。首次 flush 可能需要长达三分钟：六类通道有独立的 180 秒预算（实测单窗 88 秒）。
@@ -135,7 +146,7 @@ flowchart LR
 
 ## 🧪 验证
 
-`npm test` —— **383 条 smoke 断言 + 175 条单测**。运行时：`/memvault/api/status` 显示最近结果；`/memvault/api/{proposals,domain,knowledge,timeline}` 是只读视图；`POST /memvault/api/replay` 重放；`memory_search` 召回。
+`npm test` —— **383 条 smoke 断言 + 199 条单测**。运行时：`/memvault/api/status` 显示最近结果；`/memvault/api/{proposals,domain,knowledge,timeline}` 是只读视图；`POST /memvault/api/replay` 重放；`memory_search` 召回。
 
 面板也进了测试：用宿主同一条 `window.__ModuleLoader__` 路径加载构建产物并真实渲染，所以布局崩溃会让 `npm test` 失败，而不是重启后看到一个白屏页签。
 
