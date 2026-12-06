@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.12.0-4a6cf7">
+  <img alt="version" src="https://img.shields.io/badge/version-0.12.1-4a6cf7">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-30a46c">
   <img alt="runtime deps" src="https://img.shields.io/badge/runtime%20deps-zero-888">
   <img alt="node" src="https://img.shields.io/badge/node-%E2%89%A524.9-339933">

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.1 — 2026-12-06
+
+- Final client fixes after the initial 0.12.0 publish: runtime-context terminology, host code-font token, case-insensitive audit delete tone, and module-aware package smoke.
+- Final documentation, desktop screenshot and acceptance evidence.
+- npm 0.12.0 was already published before the final tree; 0.12.1 carries the reviewed release artifact.
+
 ## 0.12.0 — 2026-12-06
 
 ### Security

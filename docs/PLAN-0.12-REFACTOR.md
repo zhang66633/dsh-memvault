@@ -165,4 +165,5 @@
 - schema 保持 v4；核心块 SHA-256 不变；619 个 baseline memory、1167 条 history、56 个 knowledge、563 个 embedding 均无缺失。
 - `npm pack --dry-run`：**653,708 bytes / 83 files**。
 - 下一步：提交、tag、npm publish、GitHub Release。
+- 发布冲突：npm `0.12.0` 已先于最终树发布；哲确认改发 **0.12.1**，保留旧包不覆盖。
 

@@ -2543,3 +2543,9 @@ dsh-memvault: Failed: cannot get property "locale" without inject
 - 备份对比：619 个 baseline memory 全部存在；1167 条 baseline history 全量保留；56 个 knowledge、563 个 embedding 均无缺失。
 - `npm pack --dry-run`：**653,708 bytes / 83 files**。
 - 桌面截图：[panel-0.12-board.png](screenshots/panel-0.12-board.png)。
+
+### 63.6 npm 版本冲突与 0.12.1
+
+- `npm publish --dry-run` 发现 registry 已存在 `dsh-memvault@0.12.0`，且 tarball 与最终树存在 17 个文件差异。
+- npm 不允许覆盖已发布版本；哲确认改发 **0.12.1**，保留 0.12.0 不覆盖。
+- 0.12.1 包含最终客户端小修、模块化 package smoke、发布文档与桌面验收截图。
