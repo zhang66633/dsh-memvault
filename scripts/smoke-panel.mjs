@@ -74,7 +74,7 @@ import {
 } from '../lib/core/block-write.js'
 import { loadState, saveWatermarks } from '../lib/extract.js'
 import { DEFAULT_EXTRACT, apply as applyHost, dbFileInfo, name as hostName } from '../lib/index.js'
-import { wrapClientBundle } from './build-client.mjs'
+import { buildClientSource, wrapClientBundle } from './build-client.mjs'
 
 /**
  * The 2026-09-30 false positive, verbatim from the row it retyped
@@ -727,7 +727,7 @@ try {
     dbPath, panel: { writes: false }, extract: { enabled: false, statePath },
   })
   const readOnlyRoutes = new Map()
-  readOnlyChildren[0].cb({
+  readOnlyChildren.find((child) => child.deps.includes('webServer')).cb({
     effect: (fn) => fn(),
     webServer: { register: (r) => { readOnlyRoutes.set(r.path, r); return () => {} } },
   })
@@ -793,7 +793,7 @@ try {
     extract: { enabled: false, statePath, wat: 2 },
   })
   const issueRoutes = new Map()
-  issueChildren[0].cb({
+  issueChildren.find((child) => child.deps.includes('webServer')).cb({
     effect: (fn) => fn(),
     webServer: { register: (r) => { issueRoutes.set(r.path, r); return () => {} } },
   })
@@ -820,7 +820,7 @@ try {
     extract: { enabled: false, statePath: join(dir, 'missing-state.json') },
   })
   const brokenRoutes = new Map()
-  brokenChildren[0].cb({
+  brokenChildren.find((child) => child.deps.includes('webServer')).cb({
     effect: (fn) => fn(),
     webServer: { register: (r) => { brokenRoutes.set(r.path, r); return () => {} } },
   })
@@ -882,7 +882,7 @@ try {
       },
     })
     const windowRoutes = new Map()
-    windowChildren[0].cb({
+    windowChildren.find((child) => child.deps.includes('webServer')).cb({
       effect: (fn) => fn(),
       webServer: { register: (route) => { windowRoutes.set(route.path, route); return () => {} } },
     })
@@ -1316,7 +1316,7 @@ try {
       extract: { enabled: false, statePath: join(dir, 'missing-state.json') },
     })
     const missingRoutes = new Map()
-    missingChildren[0].cb({
+    missingChildren.find((child) => child.deps.includes('webServer')).cb({
       effect: (fn) => fn(),
       webServer: { register: (r) => { missingRoutes.set(r.path, r); return () => {} } },
     })
@@ -1379,7 +1379,7 @@ try {
       panel: { writes: false }, extract: { enabled: false, statePath: windowState },
     })
     const noReplayRoutes = new Map()
-    noReplayChildren[0].cb({
+    noReplayChildren.find((child) => child.deps.includes('webServer')).cb({
       effect: (fn) => fn(),
       webServer: { register: (r) => { noReplayRoutes.set(r.path, r); return () => {} } },
     })
@@ -1490,9 +1490,9 @@ try {
 
 // ── the shipped browser bundle ───────────────────────────────────────────────
 {
-  const source = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
+  const source = buildClientSource()
   const shipped = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
-  check('lib/client.js is exactly what src/client/index.js builds to',
+  check('lib/client.js is exactly what the ordered src/client modules build to',
     wrapClientBundle(source) === shipped,
     'run `npm run build`')
 

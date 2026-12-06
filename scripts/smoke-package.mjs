@@ -29,6 +29,7 @@ import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { buildClientSource } from './build-client.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const failures = []
@@ -196,10 +197,10 @@ check('the client half declares no unneeded externals',
 //      handler — it used to exist only in the replay path);
 //   2. the queue itself must offer a way to clear a mark, instead of forcing the
 //      user to leave the view and toggle it in the browse list.
-const clientSource = readFileSync(join(root, 'src/client/index.js'), 'utf8')
+const clientSource = buildClientSource(new URL('../', import.meta.url))
 const flagHandler = /const flagRow = async[\s\S]*?\n  \}/.exec(clientSource)?.[0] ?? ''
 check('flagging refreshes the review card in place',
-  flagHandler.includes('setData(') && flagHandler.includes('setReviewToken((n) => n + 1)'),
+  flagHandler.includes('controller?.refresh()') && flagHandler.includes('setReviewToken((n) => n + 1)'),
   flagHandler ? 'flag handler found' : 'flag handler not found')
 check('the built bundle offers un-flagging from the review queue',
   clientBundle.includes('取消标记') && existsSync(join(root, pkg.exports['./client'])))

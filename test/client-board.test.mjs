@@ -143,6 +143,7 @@ test('the client registers bilingual copy and follows the active locale', () => 
   plugin.apply(ctx)
   assert.equal(dictionaries.zh.tabMemory, '记忆')
   assert.equal(dictionaries.en.tabMemory, 'Memory')
+  assert.deepEqual(Object.keys(dictionaries.zh).sort(), Object.keys(dictionaries.en).sort())
   assert.deepEqual(labels, ['Memory', 'MemVault memory bridge'])
 })
 
@@ -154,16 +155,21 @@ test('ReviewCard renders replay state without undefined variables and respects r
     request: '',
     replayEnabled: true,
   }
-  const states = () => [reviewData, null, false, null, '', 'inherit', null, false]
-  const readOnly = loadBundle(states())
-  const readOnlyTree = readOnly.render(readOnly.plugin.__internal.ReviewCard({ writable: false }))
+  const readOnly = loadBundle()
+  const readOnlyTree = readOnly.render(readOnly.plugin.__internal.ReviewCard({ writable: false, data: reviewData }))
   const readOnlyText = textsOf(readOnlyTree).join(' ')
   assert.match(readOnlyText, /面板只读/)
   assert.doesNotMatch(readOnlyText, /重抽这个窗口/)
 
-  const writable = loadBundle(states())
-  const writableTree = writable.render(writable.plugin.__internal.ReviewCard({ writable: true }))
+  const writable = loadBundle()
+  const writableTree = writable.render(writable.plugin.__internal.ReviewCard({ writable: true, data: reviewData }))
   assert.match(textsOf(writableTree).join(' '), /重抽这个窗口/)
+})
+
+test('audit delete actions use the error tone regardless of casing', () => {
+  const { plugin } = loadBundle()
+  assert.equal(plugin.__internal.auditActionTone('DELETE'), plugin.__internal.auditActionTone('delete'))
+  assert.notEqual(plugin.__internal.auditActionTone('DELETE'), plugin.__internal.auditActionTone('ADD'))
 })
 
 test('VectorCard disables write actions in read-only mode', () => {
@@ -219,7 +225,7 @@ test('the board renders its four numbers, map, flow and empty-flow message', () 
     children: [],
   })
   const texts = textsOf(tree)
-  for (const expected of ['注入', '待批提议', '开放闸门', '暗知识', '知识网络', '流转（最近 24 条）']) {
+  for (const expected of ['注入', '待批提议', '开放闸门', '暗知识', '知识网络', '流转（最近 10 条）']) {
     assert.ok(texts.includes(expected), `missing ${expected}`)
   }
   // 782 is the injected-character count; the strip must show the real number.
@@ -227,6 +233,8 @@ test('the board renders its four numbers, map, flow and empty-flow message', () 
   const tags = tagsOf(tree)
   assert.ok(tags.includes('svg'), 'the map must render an svg')
   assert.equal(tags.filter((tag) => tag === 'rect').length >= 4, true)
+  assert.ok(flatten(tree).some((node) => node.tag === 'style' && textsOf(node).join('').includes('@media (max-width:760px)')))
+  assert.ok(flatten(tree).some((node) => node.props?.className === 'mv-board-grid'))
   assert.match(texts.join(' '), /还没有流转记录/)
 })
 
@@ -251,4 +259,218 @@ test('an error on the flow is shown instead of an empty timeline', () => {
   const { plugin, render } = loadBundle()
   const tree = render({ type: plugin.__internal.FlowTimeline, props: { events: [], error: 'HTTP 503' }, children: [] })
   assert.match(textsOf(tree).join(' '), /HTTP 503/)
+})
+
+test('the flow defaults to ten, filters by category, groups by date and loads twenty up to 200', () => {
+  const { plugin, render } = loadBundle()
+  assert.equal(plugin.__internal.FLOW_PAGE_SIZE, 10)
+  assert.equal(plugin.__internal.FLOW_LOAD_STEP, 20)
+  assert.equal(plugin.__internal.FLOW_MAX_ITEMS, 200)
+  const events = Array.from({ length: 35 }, (_, index) => ({
+    at: `2026-11-${index < 20 ? '29' : '28'}T12:00:00.000Z`,
+    kind: ['knowledge', 'retrieval', 'proposal', 'decision', 'domain:approve'][index % 5],
+    label: `event-${index}`,
+    detail: '',
+  }))
+  assert.equal(plugin.__internal.filterFlowEvents(events, 'knowledge').length, 7)
+  assert.equal(plugin.__internal.filterFlowEvents(events, 'proposal').length, 14)
+  assert.equal(plugin.__internal.filterFlowEvents(events, 'domain').length, 7)
+  const groups = plugin.__internal.groupFlowEvents(plugin.__internal.filterFlowEvents(events, 'all'))
+  assert.equal(groups.length, 2)
+  assert.equal(groups.reduce((sum, group) => sum + group.items.length, 0), 35)
+  const tree = render({ type: plugin.__internal.FlowTimeline, props: { events, error: null }, children: [] })
+  assert.equal(flatten(tree).filter((node) => node.tag === 'time').length, 10)
+  assert.equal(flatten(tree).filter((node) => node.tag === 'button' && Object.hasOwn(node.props, 'aria-pressed')).length, 5)
+})
+
+test('knowledge network and relation graph expose focusable native button lists', () => {
+  const { plugin, render } = loadBundle()
+  const network = render({
+    type: plugin.__internal.KnowledgeMap,
+    props: { model: plugin.__internal.buildMapModel(SAMPLE), selected: null, onPick() {} },
+    children: [],
+  })
+  const networkButtons = flatten(network).filter((node) => node.tag === 'button')
+  assert.ok(networkButtons.length > 0)
+  assert.ok(networkButtons.every((button) => button.props.className === 'mv-focus' && button.props.type === 'button'))
+  assert.ok(networkButtons.every((button) => Object.hasOwn(button.props, 'aria-pressed')))
+
+  const graph = {
+    nodes: [
+      { id: 'm1', type: 'user', text: 'Alpha', chars: 5 },
+      { id: 'm2', type: 'agent', text: 'Beta', chars: 4 },
+    ],
+    edges: [{ source: 'm1', target: 'm2', weight: 0.8 }],
+  }
+  const relations = render({ type: plugin.__internal.RelationGraph, props: { graph, selectedId: null, onPick() {} }, children: [] })
+  const relationButtons = flatten(relations).filter((node) => node.tag === 'button')
+  assert.equal(relationButtons.length, 2)
+  assert.ok(relationButtons.every((button) => button.props.className === 'mv-focus' && button.props.type === 'button'))
+})
+
+test('the complete timeline drawer exposes dialog semantics and Escape dismissal', () => {
+  const { plugin, render } = loadBundle()
+  let closed = false
+  const tree = render({
+    type: plugin.__internal.TimelineDrawer,
+    props: { open: true, events: [], error: null, onClose() { closed = true } },
+    children: [],
+  })
+  const dialog = flatten(tree).find((node) => node.tag === 'aside')
+  assert.equal(dialog.props.role, 'dialog')
+  assert.equal(dialog.props['aria-modal'], 'true')
+  dialog.props.onKeyDown({ key: 'Escape', stopPropagation() {} })
+  assert.equal(closed, true)
+})
+
+test('English locale renders English body copy and formats dates and numbers with Intl', () => {
+  const { plugin, render } = loadBundle()
+  plugin.__internal.setLocaleForTest('en')
+  const tree = render({
+    type: plugin.__internal.BoardView,
+    props: { data: { read: { renderedChars: 782, blockCount: 3, maxChars: 4000 }, blocks: SAMPLE.blocks }, writable: true, onError() {}, onOpen() {} },
+    children: [],
+  })
+  const text = textsOf(tree).join(' ')
+  assert.match(text, /Knowledge network/)
+  assert.match(text, /Flow \(latest 10\)/)
+  assert.match(text, /Tacit knowledge/)
+  assert.doesNotMatch(text, /[\u4e00-\u9fff]/)
+  assert.match(plugin.__internal.formatDate('2026-11-29T02:00:00.000Z'), /Nov/)
+  assert.equal(plugin.__internal.formatNumber(1234.5), '1,234.5')
+})
+
+test('English tool cards render localized body copy without Chinese literals', () => {
+  const { plugin, render } = loadBundle()
+  plugin.__internal.setLocaleForTest('en')
+  const tree = render({
+    type: plugin.__internal.MemorySearchCard,
+    props: {
+      phase: 'result',
+      block: {
+        args: { text: (key) => ({ query: 'editor' })[key] ?? '' },
+        content: [{ type: 'text', text: JSON.stringify({ results: [{ id: 'mem_1', text: 'Uses VS Code', score: 0.5 }], answerable: true, note: '' }) }],
+      },
+    },
+    children: [],
+  })
+  const text = textsOf(tree).join(' ')
+  assert.match(text, /Memory search/)
+  assert.match(text, /Uses VS Code/)
+  assert.doesNotMatch(text, /[\u4e00-\u9fff]/)
+})
+
+test('locale service failure cannot prevent tab or tool-card registration', () => {
+  const { plugin } = loadBundle()
+  const registered = []
+  plugin.apply({
+    get(name) { if (name === 'locale') throw new Error('locale unavailable'); return undefined },
+    effect(fn) { return fn() },
+    slots: {
+      inject(_name, callback) { callback() },
+      register(config) { registered.push(config); return () => {} },
+    },
+  })
+  assert.equal(registered.length, 4)
+  assert.deepEqual(registered.slice(0, 2).map((entry) => entry.id), ['memvault', 'memvault'])
+})
+
+test('the memories loader writes user/agent/run filters to the existing API query', async () => {
+  const { plugin } = loadBundle()
+  let requested = ''
+  await plugin.__internal.loadMemories({
+    signal: new AbortController().signal,
+    fetch: async (url) => {
+      requested = url
+      return { ok: true, status: 200, json: async () => ({ ok: true }) }
+    },
+  }, {
+    query: { q: 'editor', type: 'user', limit: 20, offset: 0 },
+    ids: '', onlyFlagged: true, onlyRetyped: false,
+    scopes: { user: 'lenovo', agent: 'codex', run: 'run-1' },
+  })
+  const params = new URL(requested, 'http://localhost').searchParams
+  assert.equal(params.get('user'), 'lenovo')
+  assert.equal(params.get('agent'), 'codex')
+  assert.equal(params.get('run'), 'run-1')
+  assert.equal(params.get('flagged'), '1')
+})
+
+test('the shared poller aborts in-flight work when the document becomes hidden', async () => {
+  const { plugin } = loadBundle()
+  const doc = {
+    hidden: false,
+    listeners: new Map(),
+    addEventListener(name, fn) { this.listeners.set(name, fn) },
+    removeEventListener(name) { this.listeners.delete(name) },
+  }
+  const controller = plugin.__internal.createPollController({
+    document: doc,
+    setTimeout() { return 1 },
+    clearTimeout() {},
+  })
+  let signal = null
+  let release = null
+  controller.activate('status', (context) => {
+    signal = context.signal
+    return new Promise((resolve) => { release = resolve })
+  }, { autoRun: false })
+  const polling = controller.refresh()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.ok(signal)
+  doc.hidden = true
+  doc.listeners.get('visibilitychange')()
+  assert.equal(signal.aborted, true)
+  release({ ok: true })
+  await polling
+  controller.dispose()
+})
+
+test('the shared poller only polls active resources and backs off 1/2/4/8/15 seconds before reset', async () => {
+  const { plugin } = loadBundle()
+  const timers = []
+  const doc = {
+    hidden: false,
+    listeners: new Map(),
+    addEventListener(name, fn) { this.listeners.set(name, fn) },
+    removeEventListener(name) { this.listeners.delete(name) },
+  }
+  const controller = plugin.__internal.createPollController({
+    document: doc,
+    intervalMs: 12345,
+    setTimeout(fn, delay) { timers.push({ fn, delay }); return timers.length },
+    clearTimeout() {},
+  })
+  const calls = []
+  controller.activate('a', async () => { calls.push('a'); return 'a' }, { autoRun: false })
+  controller.activate('b', async () => { calls.push('b'); return 'b' }, { autoRun: false })
+  await Promise.all([controller.refresh(), controller.refresh()])
+  assert.deepEqual(calls, ['a', 'b'])
+  controller.deactivate('b')
+  await controller.refresh()
+  assert.deepEqual(calls, ['a', 'b', 'a'])
+  controller.dispose()
+
+  let fail = true
+  const backoffTimers = []
+  const backoff = plugin.__internal.createPollController({
+    document: doc,
+    intervalMs: 12345,
+    setTimeout(fn, delay) { backoffTimers.push({ fn, delay }); return backoffTimers.length },
+    clearTimeout() {},
+  })
+  backoff.activate('status', async () => {
+    if (fail) throw new Error('offline')
+    return { ok: true }
+  }, { autoRun: false })
+  await backoff.refresh()
+  for (const expected of [1000, 2000, 4000, 8000, 15000, 15000]) {
+    const timer = backoffTimers.shift()
+    assert.equal(timer.delay, expected)
+    await timer.fn()
+  }
+  fail = false
+  await backoffTimers.shift().fn()
+  assert.equal(backoffTimers.shift().delay, 12345)
+  backoff.dispose()
 })
