@@ -77,6 +77,35 @@ test('a per-call override beats the pipeline the plugin built at startup', () =>
   assert.equal(withoutKey.usesModel, false)
 })
 
+test('the LLM decider is opt-in and reaches the write pipeline', async (t) => {
+  const off = buildPipeline({ env: { OPENAI_API_KEY: 'sk-x', MEMVAULT_DECIDER: 'off' } })
+  assert.equal(off.decider, null)
+  const on = buildPipeline({ env: { OPENAI_API_KEY: 'sk-x', MEMVAULT_DECIDER: 'on' } })
+  assert.ok(on.decider)
+
+  const store = openStore(t)
+  const old = store.addMemory({ userId: 'u1', text: '用户的编辑器是 VS Code。' })
+  let calls = 0
+  const decider = {
+    async decide(facts, candidatesByFact) {
+      calls += 1
+      assert.equal(facts[0], '用户的编辑器是 Neovim。')
+      assert.equal(candidatesByFact[0][0].id, old.id)
+      return new Map([[0, { op: 'supersede', targetId: old.id, confidence: 0.9 }]])
+    },
+  }
+  const result = await runCoreExtraction({
+    store,
+    scope: { userId: 'u1' },
+    messages: [{ role: 'user', content: 'x' }],
+    extractor: { extract: async () => ['用户的编辑器是 Neovim。'] },
+    decider,
+  })
+  assert.equal(calls, 1)
+  assert.equal(result.ok, true)
+  assert.equal(result.superseded, 1)
+})
+
 test('an unreadable model answer fails loudly instead of meaning "no facts"', async () => {
   const asProse = { complete: async () => '没有可以提取的事实。' }
   await assert.rejects(() => new LLMExtractor(asProse).extract([{ role: 'user', content: 'x' }]),

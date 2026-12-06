@@ -81,6 +81,54 @@ test('memory_add stores a memory and refuses an unscoped call', async (t) => {
   await assert.rejects(() => add.execute({ text: '没有作用域' }), /scope/)
 })
 
+test('invalid tool arguments are rejected before writing', async (t) => {
+  const store = openStore(t)
+  const [, add] = buildMemoryTools(store)
+  await assert.rejects(() => add.execute({ text: { bad: true }, user_id: 'u1' }), /text must be a string/)
+  await assert.rejects(() => add.execute({ text: 'valid', user_id: 'u1', metadata: [] }), /metadata must be a JSON object/)
+  const [search] = buildMemoryTools(store)
+  await assert.rejects(() => search.execute({ query: 'x', limit: 0 }), /limit must be an integer/)
+  assert.equal(store.stats().memories, 0)
+})
+
+test('memory_add reports persisted success when embedding fails', async (t) => {
+  const store = openStore(t)
+  const [, add] = buildMemoryTools(store, {
+    embedder: { model: 'broken', async embedOne() { throw new Error('embed down') } },
+  })
+  const out = await add.execute({ text: '用户偏好中文回答。', user_id: 'u1' })
+  assert.equal(out.persisted, true)
+  assert.equal(out.embedded, false)
+  assert.equal(out.embeddingRequested, true)
+  assert.match(out.embeddingError, /embed down/)
+  assert.equal(store.stats().memories, 1)
+  assert.equal(store.stats().embeddings, 0)
+})
+
+test('memory_search defaults to the configured scope and rejects unscoped global search', async (t) => {
+  const store = openStore(t)
+  store.addMemory({ userId: 'u1', text: '用户住在南京。' })
+  store.addMemory({ userId: 'u2', text: '用户住在北京。' })
+  const [search] = buildMemoryTools(store, { defaultScope: { userId: 'u1' } })
+  const out = await search.execute({ query: '住在' })
+  assert.deepEqual(out.results.map((row) => row.text), ['用户住在南京。'])
+  await assert.rejects(() => search.execute({ query: '住在', all_scopes: true }), /all_scopes is disabled/)
+  const [unscoped] = buildMemoryTools(store)
+  await assert.rejects(() => unscoped.execute({ query: '住在' }), /requires a scope/)
+})
+
+test('vector-only unrelated queries are filtered by the similarity threshold', async (t) => {
+  const { LocalEmbedder } = await import('../lib/core/embed.js')
+  const store = openStore(t)
+  const embedder = new LocalEmbedder(384)
+  const row = store.addMemory({ userId: 'u1', text: '用户偏好中文回答。' })
+  store.saveEmbedding(row.id, embedder.model, await embedder.embedOne(row.text))
+  const [search] = buildMemoryTools(store, { defaultScope: { userId: 'u1' }, embedder, minVectorScore: 0.2 })
+  const out = await search.execute({ query: '红烧肉怎么做' })
+  assert.deepEqual(out.results, [])
+  assert.equal(out.answerable, false)
+})
+
 test('registerMemoryTools registers both and disposes them', (t) => {
   const store = openStore(t)
   const events = []

@@ -58,6 +58,13 @@ test('resolveEmbedder prefers the endpoint when a key exists, else the local one
   assert.equal(local.model, 'local/384')
 })
 
+test('custom endpoints use distinct vector-space keys for the same model name', () => {
+  const a = new OpenAIEmbedder({ baseUrl: 'https://a.example/v1', apiKey: 'sk-x', model: 'same' })
+  const b = new OpenAIEmbedder({ baseUrl: 'https://b.example/v1', apiKey: 'sk-x', model: 'same' })
+  assert.notEqual(a.model, b.model)
+  assert.match(a.model, /^openai\/[a-f0-9]{12}\/same$/)
+})
+
 test('the OpenAI embedder keeps input order and normalises vectors', async () => {
   const calls = []
   const fetchImpl = async (url, init) => {

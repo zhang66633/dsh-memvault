@@ -54,7 +54,7 @@
           # 一次抽取模型请求的期限（环境里的 MEMVAULT_EXTRACT_TIMEOUT_MS 仍可覆盖）
           timeoutMs: 60000
           # 含 .env 的目录；留空 = 自动发现（先看 MEMVAULT_DIR，再看库目录与常见位置）
-          projectDir: 'D:/Claude_code/memory'
+          projectDir: ''
         # 垂直领域包（0.11 P2）：只在该领域真的适用时，把一段「背景规则」注入第二个
         # context 段（`memvault:domain`，order 215）。包本身存在库里、要人批准 active 才会注入；
         # 详情永不注入，模型需要时用 `domain_detail` 读。
@@ -63,9 +63,8 @@
           maxDomains: 2
           indexChars: 480
           maxChars: 1000
-          # 探测哪个目录的标记文件（project.godot / scene.blend / package.json 等）。
-          # 留空 = 不做文件探测，只剩关键词、工具参数与显式激活三种信号。
-          probeDir: 'D:/_Projects'
+          # 留空 = 使用当前 Session 的 cwd；也可显式指定一个固定工作区。
+          probeDir: ''
           # 自动激活阈值（百分比）：路径 + 一个标记文件 = 110，刚好过线；只有关键词永远过不了。
           thresholdPct: 100
           refreshMs: 10000

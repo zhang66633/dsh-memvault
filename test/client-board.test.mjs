@@ -17,14 +17,16 @@ import { readFileSync } from 'node:fs'
 const BUNDLE = new URL('../lib/client.js', import.meta.url)
 
 /** Load the built bundle and return its exports, with a renderer attached. */
-function loadBundle() {
+function loadBundle(stateValues = []) {
   const code = readFileSync(BUNDLE, 'utf8')
+  const states = [...stateValues]
   const React = {
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
     Fragment: Symbol.for('Fragment'),
     useEffect: () => {},
     useMemo: (fn) => fn(),
-    useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
+    useRef: (value) => ({ current: value }),
+    useState: (initial) => [states.length ? states.shift() : (typeof initial === 'function' ? initial() : initial), () => {}],
   }
   let captured = null
   globalThis.window = { __ModuleLoader__: { load(definition) { captured = definition } } }
@@ -115,6 +117,55 @@ test('the bundle loads, registers its views and exposes the board for rendering'
   assert.ok(registered.every((entry) => entry.endsWith(':function')))
 })
 
+test('the client registers bilingual copy and follows the active locale', () => {
+  const { plugin } = loadBundle()
+  let dictionaries = null
+  const labels = []
+  plugin.apply({
+    locale: {
+      register(_namespace, dicts) { dictionaries = dicts; return () => {} },
+      bind() { return (key) => dictionaries?.en?.[key] ?? key },
+      subscribe() { return () => {} },
+    },
+    effect(fn) { return fn() },
+    slots: {
+      inject: (_name, callback) => callback(),
+      register: (registration) => { if (typeof registration.label === 'function') labels.push(registration.label()); return () => {} },
+    },
+  })
+  assert.equal(dictionaries.zh.tabMemory, '记忆')
+  assert.equal(dictionaries.en.tabMemory, 'Memory')
+  assert.deepEqual(labels, ['Memory', 'MemVault memory bridge'])
+})
+
+test('ReviewCard renders replay state without undefined variables and respects read-only mode', () => {
+  const reviewData = {
+    items: [{ id: 'mem_123456789abc', memory: '用户偏好中文回答。', replayable: true, window: { seq: 4, at: '2026-12-06T00:00:00.000Z', inputKey: 's@4' }, history: [] }],
+    total: 1,
+    truncated: false,
+    request: '',
+    replayEnabled: true,
+  }
+  const states = () => [reviewData, null, false, null, '', 'inherit', null, false]
+  const readOnly = loadBundle(states())
+  const readOnlyTree = readOnly.render(readOnly.plugin.__internal.ReviewCard({ writable: false }))
+  const readOnlyText = textsOf(readOnlyTree).join(' ')
+  assert.match(readOnlyText, /面板只读/)
+  assert.doesNotMatch(readOnlyText, /重抽这个窗口/)
+
+  const writable = loadBundle(states())
+  const writableTree = writable.render(writable.plugin.__internal.ReviewCard({ writable: true }))
+  assert.match(textsOf(writableTree).join(' '), /重抽这个窗口/)
+})
+
+test('VectorCard disables write actions in read-only mode', () => {
+  const { plugin, render } = loadBundle([null, false, ''])
+  const tree = render(plugin.__internal.VectorCard({ url: '/memvault/api/reindex', writable: false }))
+  const buttons = flatten(tree).filter((node) => node.tag === 'button')
+  assert.ok(buttons.length >= 2)
+  assert.ok(buttons.every((button) => button.props.disabled === true))
+})
+
 test('the map model puts one node per item in the right column', () => {
   const { plugin } = loadBundle()
   const { model } = (() => {
@@ -127,6 +178,15 @@ test('the map model puts one node per item in the right column', () => {
   assert.deepEqual(byCol('domains').map((node) => node.label), ['game'])
   assert.deepEqual(byCol('knowledge').map((node) => node.label), ['contract', 'failure'])
   assert.ok(model.nodes.every((node) => Number.isFinite(node.x) && Number.isFinite(node.y)))
+})
+
+test('the map keeps an overflow summary row when a column exceeds four items', () => {
+  const { plugin } = loadBundle()
+  const blocks = Array.from({ length: 5 }, (_, index) => ({ label: `b${index}`, value: 'x' }))
+  const kinds = Array.from({ length: 5 }, (_, index) => ({ kind: `k${index}`, active: 1, total: 1, used: 0 }))
+  const model = plugin.__internal.buildMapModel({ blocks, domains: [], knowledge: { kinds }, proposals: { items: [], summary: { pending: 0, stale: 0 } } })
+  assert.ok(model.nodes.some((node) => node.id === 'blocks:more'))
+  assert.ok(model.nodes.some((node) => node.id === 'knowledge:more'))
 })
 
 test('the map draws a "would rewrite" edge and a dashed promotion edge', () => {

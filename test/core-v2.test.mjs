@@ -21,8 +21,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { CoreStore } from '../lib/core/store.js'
-import { SCHEMA_VERSION } from '../lib/core/schema.js'
+import { CoreStore, SCHEMA_VERSION } from '../lib/core/store.js'
 import { buildMemoryTools } from '../lib/core/tools.js'
 import { formatCoreBlocks, formatCoreBlocksDetailed } from '../lib/blocks.js'
 
@@ -50,7 +49,7 @@ test('a fresh store is at the current schema version and has every v2 table', (t
   const { store } = openStore(t)
   const version = store.db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get().value
   assert.equal(version, String(SCHEMA_VERSION))
-  assert.equal(SCHEMA_VERSION, 3)
+  assert.equal(SCHEMA_VERSION, 4)
   const names = new Set(store.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name))
   for (const table of V2_TABLES) assert.ok(names.has(table), `missing table ${table}`)
   assert.deepEqual(store.migration.steps, [])
@@ -93,8 +92,8 @@ test('a v1 database gains block before-images and the version bump on first open
   opened.push(first)
 
   assert.equal(first.migration.from, 1)
-  assert.equal(first.migration.to, 3)
-  assert.deepEqual(first.migration.steps, ['blocks_history:+1', 'schema_version:1->3'])
+  assert.equal(first.migration.to, 4)
+  assert.deepEqual(first.migration.steps, ['blocks_history:+1', 'schema_version:1->4'])
 
   const history = first.db.prepare('SELECT * FROM blocks_history ORDER BY id').all()
   assert.equal(history.length, 1)

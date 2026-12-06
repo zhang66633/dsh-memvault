@@ -143,7 +143,7 @@ test('a retrieval search bumps used_count on knowledge rows only', async (t) => 
   const store = openStore(t)
   rememberKnowledge(store, { items: [ITEM()], scope: SCOPE, sessionId: 's1' })
   const plain = store.addMemory({ userId: 'lenovo', agentId: 'project', text: '普通事实：项目用 Node 24。', type: 'user' })
-  const tools = buildMemoryTools(store)
+  const tools = buildMemoryTools(store, { defaultScope: { userId: 'lenovo', agentId: 'project' } })
   const search = tools.find((tool) => tool.name === 'memory_search')
 
   const out = await search.execute({ query: 'conventional 前缀', limit: 5 })

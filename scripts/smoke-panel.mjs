@@ -85,6 +85,7 @@ import { wrapClientBundle } from './build-client.mjs'
 const STILL_USER_CONVENTION = '协作约定（2026-09-29 明确）：第三方插件/开源依赖的「版本适配」问题，报告人只提供问题与证据（issue + 可复现步骤 + 实测数据），**不要代开发者发 PR**——用户会主动关闭这类 PR。因此为修 omdsh-dev/dsh-genui#227 与 duhu2000/dsh-mcp-connector#101 提交的 #229、#102 两个 PR 均被他关闭。'
 
 const failures = []
+const disposers = []
 function check(label, ok, detail = '') {
   console.log(`  [${ok ? 'PASS' : 'FAIL'}] ${label}${detail ? ` -- ${detail}` : ''}`)
   if (!ok) failures.push(label)
@@ -194,8 +195,9 @@ check('a missing host is refused', !isTrustedRequest({}))
     typeof (await readJsonBody(streamOf(['[1,2]']))).error === 'string')
   check('a malformed body yields an error, not a throw',
     typeof (await readJsonBody(streamOf(['{oops']))).error === 'string')
-  const big = await readJsonBody(streamOf(['x'.repeat(MAX_BODY_BYTES + 10)]))
-  check('an over-sized body is flagged and the stream destroyed', big.tooLarge === true)
+  const bigStream = streamOf(['x'.repeat(MAX_BODY_BYTES + 10)])
+  const big = await readJsonBody(bigStream)
+  check('an over-sized body is flagged without destroying the stream', big.tooLarge === true && bigStream.destroyed === false)
   check('a request with no stream still answers an object',
     JSON.stringify((await readJsonBody({})).body) === '{}')
   const res = { code: null, body: null }
@@ -345,7 +347,7 @@ try {
   const handlers = []
   const ctx = {
     logger: { warn() {}, info() {} },
-    effect(fn) { return fn() },
+    effect(fn) { const dispose = fn(); if (typeof dispose === 'function') disposers.push(dispose); return dispose },
     on(event, handler) { handlers.push({ event, handler }); return () => {} },
     systemPrompt: { context(spec) { contexts.push(spec); return () => {} } },
     inject(deps, callback) { children.push({ deps, callback }) },
@@ -454,8 +456,10 @@ try {
     && gateChildren.filter((child) => child.deps.join(',') === 'tools').length >= 1
     && gateChildren.some((child) => child.deps.join(',') === 'webServer'),
     JSON.stringify(gateChildren.map((c) => c.deps)))
-  check('extraction off registers no session observers',
-    gateHandlers.length === 0, gateHandlers.map((h) => h.event).join(','))
+  check('extraction off keeps only the domain signal observer',
+    gateHandlers.filter((h) => h.event === 'session/event').length === 1
+    && !gateHandlers.some((h) => h.event === 'session/disposed'),
+    gateHandlers.map((h) => h.event).join(','))
 
   webChild.callback(childCtx)
   check('all fifteen exact routes are registered',
@@ -909,11 +913,11 @@ try {
       && waiting.body.extract.window.pending[0].sessionId === 'sess-window',
       JSON.stringify(waiting.body.extract.window.pending))
     check('the waiting window is persisted for a restart',
-      loadState(windowState).pending['sess-window']?.turns === 2,
+      loadState(windowState).pending['sess-window@4']?.turns === 2,
       JSON.stringify(loadState(windowState).pending))
     check('the persisted window carries the rendered transcript',
-      loadState(windowState).pending['sess-window']?.text.includes('南京'),
-      String(loadState(windowState).pending['sess-window']?.chars))
+      loadState(windowState).pending['sess-window@4']?.text.includes('南京'),
+      String(loadState(windowState).pending['sess-window@4']?.chars))
 
     const flushed = await ask(FLUSH_PATH, 'POST')
     check('the flush route hands the window over', flushed.code === 200 && flushed.body.flushed === 1,
@@ -1399,9 +1403,10 @@ try {
     process.env.DSH_MEMVAULT_CORE_DB = closeDb
     const closeRoutes = new Map()
     const closeHandlers = []
+    const closeDisposers = []
     const closeCtx = {
       logger: { warn() {}, info() {} },
-      effect(fn) { return fn() },
+      effect(fn) { const dispose = fn(); if (typeof dispose === 'function') closeDisposers.push(dispose); return dispose },
       on(event, handler) { closeHandlers.push({ event, handler }); return () => {} },
       systemPrompt: { context() { return () => {} } },
       inject(deps, callback) {
@@ -1465,11 +1470,13 @@ try {
 
     if (previousDb === undefined) delete process.env.DSH_MEMVAULT_CORE_DB
     else process.env.DSH_MEMVAULT_CORE_DB = previousDb
+    for (const dispose of closeDisposers.reverse()) await dispose?.()
     try {
       rmSync(closeDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
     } catch { /* the outer finally retries the shared temp dir */ }
   }
 } finally {
+  for (const dispose of disposers.reverse()) await dispose?.()
   // Windows can still hold a handle for a moment after the last CLI child exits
   // (the store's WAL sidecars especially), and a plain rmSync then fails with
   // EPERM. Retry briefly: the alternative is a suite that passes its assertions
@@ -1487,11 +1494,18 @@ try {
   const shipped = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
   check('lib/client.js is exactly what src/client/index.js builds to',
     wrapClientBundle(source) === shipped,
-    'run `npm run build:client`')
+    'run `npm run build`')
 
   let registration = null
   const requireStub = (id) => {
-    if (id === 'react') return { createElement: (type, props, ...kids) => ({ type, props, kids }) }
+    if (id === 'react') return {
+      createElement: (type, props, ...kids) => ({ type, props, kids }),
+      Fragment: Symbol('Fragment'),
+      useEffect: () => {},
+      useMemo: (fn) => fn(),
+      useRef: (value) => ({ current: value }),
+      useState: (value) => [typeof value === 'function' ? value() : value, () => {}],
+    }
     throw new Error(`unexpected require(${id})`)
   }
   const sandbox = {
@@ -1553,7 +1567,12 @@ try {
     out.push(String(node))
     return out
   }
-  const view = (key) => registered.find((r) => r.config.key === key)?.component
+  const view = (key) => (props) => {
+    const component = registered.find((r) => r.config.key === key)?.component
+    let node = component?.(props)
+    if (typeof node?.type === 'function') node = node.type(node.props)
+    return node
+  }
   const args = (fields) => ({ text: (key) => fields[key] })
   const resultBlock = (payload, extra = {}) => ({
     name: '', // replaced by the caller
@@ -1575,6 +1594,17 @@ try {
     && searchText.includes('0.420'),
     searchText.slice(0, 160))
 
+  const manyResults = flatten(view('memory_search')({
+    phase: 'result',
+    block: {
+      ...resultBlock({ results: Array.from({ length: 6 }, (_, index) => ({ id: `mem_${index}`, text: `结果 ${index}`, score: 0.5 })), answerable: true, note: '' }, { name: 'memory_search' }),
+      args: args({ query: '结果' }),
+    },
+  })).join(' ')
+  check('the memory_search card offers an expand action for hidden results',
+    manyResults.includes('展开全部') && manyResults.includes('查看原始结果'),
+    manyResults.slice(0, 180))
+
   const pendingSearch = flatten(view('memory_search')({
     phase: 'start',
     block: { name: 'memory_search', args: args({ query: '端口' }) },
@@ -1592,6 +1622,17 @@ try {
   check('the memory_add card shows what was stored and its id',
     addTree.includes('用户偏好中文回答') && addTree.includes('mem_abcdef12') && addTree.includes('lenovo'),
     addTree.slice(0, 160))
+
+  const addWithoutVector = flatten(view('memory_add')({
+    phase: 'result',
+    block: {
+      ...resultBlock({ id: 'mem_abcdef123456', text: '用户偏好中文回答', type: 'user', persisted: true, embedded: false, embeddingError: 'embed down' }, { name: 'memory_add' }),
+      args: args({ text: '用户偏好中文回答', type: 'user', user_id: 'lenovo' }),
+    },
+  })).join(' ')
+  check('the memory_add card distinguishes saved memories from missing vectors',
+    addWithoutVector.includes('向量待补') && addWithoutVector.includes('embed down'),
+    addWithoutVector.slice(0, 180))
 
   const rawTree = flatten(view('memory_search')({
     phase: 'result',

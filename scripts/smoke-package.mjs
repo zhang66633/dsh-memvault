@@ -215,20 +215,16 @@ check('the built bundle keeps the path map behind one toggle',
   clientBundle.includes('存储与注入') && clientBundle.includes('路径、窗口与自检'))
 
 // ── absolute paths only where they are allowed to be ─────────────────────────
-// A hard-coded disk is how "works on my machine" starts. Four files may contain one,
+// A hard-coded disk is how "works on my machine" starts. One file may contain one,
 // each for a stated reason; anything else fails here rather than on someone else's
 // machine:
-//   lib/config.js      the discovery *candidates* (searched, never assumed)
-//   cordis.patch.yml   the shipped example configuration, annotated as such
-//
-// The pattern requires a non-alphanumeric (or the start) before the letter: the first
-// version matched `http://` and flagged three harmless URL constructions in panel.js.
+//   lib/config.js      the legacy discovery *candidates* (searched, never assumed)
+const ALLOWED_ABSOLUTE_PATH_FILES = ['lib/config.js']
+// Require a non-alphanumeric (or the start) before the letter so URL schemes do not match.
 const DRIVE_PATH = /(^|[^A-Za-z0-9])[A-Za-z]:[\\/]/
 check('the path guard does not mistake a URL scheme for a drive letter',
   !DRIVE_PATH.test('http://localhost') && !DRIVE_PATH.test('https://example.com/x')
   && DRIVE_PATH.test('D:/x') && DRIVE_PATH.test("'C:\\Users\\x'"))
-
-const ALLOWED_ABSOLUTE_PATH_FILES = ['lib/config.js', 'cordis.patch.yml']
 const SOURCE_FILES = [
   'lib/config.js', 'lib/blocks.js', 'lib/index.js', 'lib/panel.js',
   'lib/structure.js', 'lib/extract.js', 'lib/window.js', 'lib/flags.js',

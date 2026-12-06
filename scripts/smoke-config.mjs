@@ -163,7 +163,7 @@ const defaults = configDefaults()
       maxInputChars: 6000,
       minTranscriptChars: 40,
       timeoutMs: 60000,
-      projectDir: 'D:/Claude_code/memory',
+      projectDir: '',
       env: {},
     },
   }
