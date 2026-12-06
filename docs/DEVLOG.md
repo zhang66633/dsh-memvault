@@ -2373,3 +2373,99 @@ items: 3
 ### 61.5 验证
 
 **386 smoke + 129 单测全绿。** 重启后 flush 一次即可看到真实的 `knowledge added=N`。
+
+---
+
+## 62. 2026-12-06：全面审查与 0.12 加固（A+B）
+
+### 62.1 为什么做
+
+对 `0.11.2` 的源码、DSH `0.2.2-rc.5` 安装包、官方文档和网络资料做了一轮全面审查。结论不是“测试不够”，而是**测试全绿的同时仍有数据丢失、跨会话污染和权限边界问题**。完整证据见 [AUDIT-0.11.2.md](AUDIT-0.11.2.md)，执行方案见 [PLAN-0.12.md](PLAN-0.12.md)。
+
+实时基线尤其明确：面板曾有 **40 个单轮 pending 窗口、22 个被上限淘汰**；subagent 会话正在挤占根会话窗口。
+
+### 62.2 安全与数据完整性
+
+- 面板自定义路由接入 `ctx.connection.requestRejection(req)`，复用 DSH 的 Host/Origin + 签名 Cookie 认证；旧宿主回退 loopback trust fence。
+- JSON body 改按真实字节计数；超限不 destroy 请求，确保客户端收到 413；`reindex` 补同一边界。
+- `panel.writes:false` 同时禁止 `flush` 与 `reindex`，不再产生隐藏写库/付费调用。
+- 工具 `execute` 入口补显式参数校验，不再依赖被绕过的 `defineTool()` 包装。
+- `addMemory` 的 memory+history 事务化；`supersede` 拒绝旧版本重复更新；同批同 target 决策链式 supersede，最终只有一个 current。
+- 空 metadata 不再覆盖旧 `metadata/sourceRef/confidence`。
+- knowledge 每项事务；非法 kind/scope 零孤儿；dedupe key 纳入 user/agent/run scope。
+- embedding 失败改为 `persisted:true/embedded:false`，不再把已写入事实报告成整体失败。
+- Chat/Embedding 响应校验数量、index、维度与字段形状；畸形 HTTP 200 不再静默变成“没有事实”。
+- backfill 只嵌入 current 版本。
+
+### 62.3 窗口 outbox、重试与恢复
+
+- pending 改为稳定 `windowId = sessionId@seq`，旧版按 sessionId 存储的状态自动规范化。
+- flush 前先持久化 `running`；成功按窗口身份清理，旧窗口完成不会删除同会话的新窗口。
+- 瞬态失败按 `maxAttempts`（默认 3）与 `retryBaseMs`（默认 5s）指数退避；永久 4xx/协议错误不重试。
+- 重试耗尽保留 `failed` 窗口，供面板查看与 replay。
+- fact 或 knowledge 任一非空即持久化；短窗口 skip 诊断也落盘。
+- subagent 默认不进抽取 outbox；实时 pending 不再被单轮子代理挤爆。
+- 插件卸载停止新任务、清 timer、等待队列后关闭数据库。
+
+### 62.4 领域隔离与 gate
+
+- 领域 state/signals/cache 按 `AssembleContext.agent` 的 Session 分片；工具与 guard 从 `exec.agent` 解析对应状态。
+- `domain.probeDir` 留空时使用当前 Session `cwd`；发布 patch 不再写死作者绝对路径。
+- 最后一个 active pack 停用时清空旧 `openGates/reasons/passed`，避免永久写锁。
+- gate 记录 `verifiedAt`，按 `maxAgeHours` 自动重开；domain 按 `ttl_days` 降级 stale。
+- gate 事件存储 quote 长度、SHA-256 与有界原文，恢复可审计性。
+- `pwsh` 写操作与 PTC `run_code` 纳入硬闸门；`domain_activate` 遵守 `maxDomains`。
+- `domain_deactivate` 显式抑制当前 Session 的自动再激活。
+
+### 62.5 检索与知识质量
+
+- `memory_search` 默认使用配置 scope；跨 scope 必须显式 `all_scopes:true` 且宿主允许。
+- 向量通道增加 `search.minVectorPct`（默认 20），过滤明显无关的纯向量候选；关键词命中不受影响。
+- 真实 608 条记忆校准：无关查询最高余弦约 0.15–0.21，相关查询约 0.38–0.65。
+- 自定义 embedding 端点的向量空间键加入 endpoint 指纹，避免同名模型跨服务混用。
+- 可答性守卫检查前 5 个候选，不再因 top1 提主题但低排名含答案而误拒。
+- `LLMDecider` 接入为可选开关，默认关闭，避免每窗第三次模型调用。
+
+### 62.6 测试、UI 与发布
+
+- 默认 smoke 使用临时 fixture，不再读取或打印真实核心块；工具显式使用 `coreDbPath`。
+- 用户消息优先按 `source.kind === 'user'` 白名单；旧事件才回退前缀黑名单。
+- 超长最新 transcript 行截断后 packing，不再让整个窗口返回空串。
+- RuleExtractor 跳过疑问句，generic“我是”不再一律抽成职业。
+- 客户端注册 `memvault` locale namespace，主要页签、按钮与工具卡片支持中英文切换。
+- Board/Panel 轮询增加 in-flight 与 visibility guard；timeline 各来源在 SQL 内限量。
+- `docs/overview.png`（3.18 MB）替换为 `overview.webp`（249 KB）；`docs/.npmignore` 排除非运行时截图。
+- `npm pack --dry-run`：**4,489,857 → 622,812 bytes**，72 → 65 个文件。
+
+### 62.7 验证
+
+- `npm test`：**383 smoke + 175 单测全绿**。
+- 新增回归覆盖：面板认证/413、窗口竞争、subagent 过滤、失败重试、链式 supersede、知识 scope 隔离、v3→v4 迁移、gate 过期/停用、pwsh/PTC、检索阈值、locale 切换。
+- `git diff --check` 与所有改动文件 `node --check` 通过。
+- 真实宿主重载与数据库迁移验收见 62.9；认证后的视觉检查仍受浏览器登录限制。
+
+### 62.8 保留边界
+
+- 仍是单机单库，不加密、不同步。
+- gate 不是沙箱；PTC 选择整包拒绝，但任意新 shell 变体仍可能绕过。
+- 配置 LLM/嵌入端点后，转写文本会离开本机；默认离线路径不联网。
+- 未做 DSH 0.2.1 运行时回归；当前只验证 0.2.2-rc.5。
+- review provenance 的 N+1 连接与完整 UI 文案本地化仍是后续优化项。
+
+### 62.9 真实宿主验收（2026-12-06）
+
+- 通过插件管理器重载 `include:memvault-core-context`，两次均 `application=applied`。
+- 未认证 `GET /memvault/api/status` 从 200 变为 **401**，证明自定义路由已复用 DSH Connection 认证。
+- 真实数据库只读检查：`schema_version=4`；重载后 pending 为空，旧单轮 subagent 窗口已被清理。
+- agent 浏览器打开 GUI 时宿主要求认证，未绕过、未读取用户 Cookie；认证后的视觉与 locale 切换留给用户复核。
+
+### 62.10 UX 专家复复核
+
+- 修复 `ReviewCard` 未定义 `replayEnabled` 与重抽按钮永不可达；改用自身 `/review` 响应。
+- 初始、状态读取失败、`panel.writes:false` 三种状态均 fail-closed；只读横幅不再误导。
+- `flushAll` 明确标注影响所有 Session；`memory_add` 向量待补有独立警告。
+- 语义色不再直接作普通文字：Badge/Banner/按钮/BoardStat/结果改用主标签色与 on-color token，语义色画点或边框。
+- 开放闸门只统计当前 active 包；总览图为 `+N` 预留第五行；检索卡片可展开全部并查看 raw JSON。
+- 顶部刷新通过 `refreshToken` 同步结构/浏览/进化/总览子视图；Board 读取错误回到读错误通道；并行 GET 非 2xx 不再静默。
+- UX 复复核：**未发现新增 P0/P1**，bundle 同步，client-board 10/10。
+- 仍保留的 P2：完整 UI 本地化、图形键盘操作、共享轮询退避、scope 筛选、review provenance N+1。

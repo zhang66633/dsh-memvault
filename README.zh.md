@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/overview.png" alt="dsh-memvault 项目介绍" width="100%"></p>
+<p align="center"><img src="docs/overview.webp" alt="dsh-memvault 项目介绍" width="100%"></p>
 
 # dsh-memvault
 
@@ -65,6 +65,9 @@ dsh plugin --profile desktop add dsh-memvault
 | `labels` / `maxChars` / `refreshMs` | `[]` / `4000` / `30000` |
 | `extract.everyNTurns` / `idleMs` / `windowTurns` | `3` / `20000` / `8` |
 | `extract.timeoutMs` / `minTranscriptChars` / `maxInputChars` | `60000` / `40` / `6000` |
+| `extract.maxAttempts` / `retryBaseMs` | `3` / `5000`——瞬态失败有界指数退避 |
+| `extract.decider.enabled` | `false`——可选的第三次 LLM 调用，用于 ADD/UPDATE/DELETE 决策 |
+| `search.minVectorPct` / `allowAllScopes` | `20` / `false`——纯向量阈值与跨作用域显式开关 |
 | `extract.projectDir` / `env` | 自动发现的 `.env` 目录 / `{}` |
 | `extract.knowledge.enabled` | `true`——六类暗知识通道 |
 | `extract.knowledge.includeAssistant` / `includeTools` | `true` / `true`（事实通道保持关闭） |
@@ -73,7 +76,7 @@ dsh plugin --profile desktop add dsh-memvault
 | `extract.knowledge.promotion.minUsed` / `minEvidence` | `1` / `2` |
 | `domain.enabled` / `maxDomains` | `true` / `2` |
 | `domain.indexChars` / `maxChars` / `refreshMs` | `480` / `1000` / `10000` |
-| `domain.probeDir` | `''`——留空则不做文件探测，只剩关键词、工具参数与显式激活 |
+| `domain.probeDir` | `''`——使用当前 Session 的 `cwd`；显式路径可覆盖 |
 | `domain.thresholdPct` | `100`（= 分数 1.0；路径 + 一个标记文件 = 1.1） |
 | `domain.gate.enabled` / `tools` / `minQuote` / `maxAgeHours` | `true` / write,edit,apply_patch,memory_add / `40` / `24` |
 | `domain.draftHint` / `maxPacks` | `true` / `20` |
@@ -85,9 +88,9 @@ dsh plugin --profile desktop add dsh-memvault
 
 ## 🗄️ 库与迁移
 
-`~/.dsh/memvault/memvault.db`（可用 `DSH_MEMVAULT_CORE_DB` 覆盖）。Schema **v3**：块 + 历史、记忆（FTS5 + 向量）、关系、检索记录、块提议、知识与证据、领域包与事件。
+`~/.dsh/memvault/memvault.db`（可用 `DSH_MEMVAULT_CORE_DB` 覆盖）。Schema **v4**：块 + 历史、记忆（FTS5 + 向量）、关系、检索记录、块提议、知识与证据、领域包与事件。
 
-v1/v2 的库在打开时自动迁移（只做 `ALTER TABLE ADD COLUMN`，不重建表）。从旧 Python 库一次性导入：
+v1/v2/v3 的库在打开时自动迁移。v3→v4 会按记忆所属作用域重写知识去重键；保留原 unique 约束，不重建表。未来 schema 版本会被拒绝打开，避免旧代码写坏新库。从旧 Python 库一次性导入：
 
 ```bash
 memvault export --from data/memvault.db --out export.json
@@ -132,7 +135,7 @@ flowchart LR
 
 ## 🧪 验证
 
-`npm test` —— **384 条 smoke 断言 + 124 条单测**。运行时：`/memvault/api/status` 显示最近结果；`/memvault/api/{proposals,domain,knowledge,timeline}` 是只读视图；`POST /memvault/api/replay` 重放；`memory_search` 召回。
+`npm test` —— **383 条 smoke 断言 + 175 条单测**。运行时：`/memvault/api/status` 显示最近结果；`/memvault/api/{proposals,domain,knowledge,timeline}` 是只读视图；`POST /memvault/api/replay` 重放；`memory_search` 召回。
 
 面板也进了测试：用宿主同一条 `window.__ModuleLoader__` 路径加载构建产物并真实渲染，所以布局崩溃会让 `npm test` 失败，而不是重启后看到一个白屏页签。
 
@@ -141,7 +144,7 @@ flowchart LR
 - **只有一个库**——不会出现「工具看到了、面板没看到」。
 - **只 supersede，不删除**——历史留着审计。
 - **只有人能批准**——不存在批准工具，晋升产出的是提议而不是写入。能让抽取器自批的设计，会让人否决权变成摆设。
-- **记忆不许搞崩回合**——注入是 `interpolate:false`，块里的 `{{name}}` 不会在 assemble 时抛错。
+- **记忆不许搞崩回合**——注入是 user-role 运行时上下文，且使用 `interpolate:false`，块里的 `{{name}}` 不会在 assemble 时抛错。
 - **领域包绝不挤占核心块**——独立贡献、独立预算；没有包时段为空，与未启用该功能时逐字节一致。
 - **闸门只拦写、不拦读**——闸门不能拦住它要求的调研；冷状态放行，因为「缓存空就拒绝一切」是更糟的失败。
 - **固定列地图而不是力导向**——列本身是管线的含义，每次刷新读法一致。
@@ -149,9 +152,9 @@ flowchart LR
 ## ⚠️ 边界
 
 - 单机单库：不同步、不加密。
-- 抽取质量取决于抽取器（规则确定但窄；LLM 取决于端点）。知识通道是每窗口**第二次**模型调用——嫌贵应当降频，而不是把两类问题并回一个 prompt。
-- 闸门拦不住「不调工具直接回答」的模型，也拦不住它用本插件不识别为写入的路径写盘（某条 shell 变体、PTC 脚本）。它抬高下限，不是沙箱。
-- 领域自动激活需要 `domain.probeDir`；只有关键词与工具参数最多进入提示带，永远不会激活。
+- 抽取质量取决于抽取器（规则确定但窄；LLM 取决于端点）。知识通道是每窗口**第二次**模型调用；可选 LLM 决策器会再增加一次。瞬态失败按有界退避重试，仍失败则保留为 failed 窗口供人工 replay。
+- 闸门拦不住「不调工具直接回答」的模型，也拦不住它用本插件不识别为写入的路径写盘。gate 开启时会拒绝 `pwsh` 写操作和 PTC `run_code`，但这仍不是沙箱。
+- `domain.probeDir` 留空时，领域自动激活使用当前 Session 的 `cwd`；显式配置则覆盖它。只有关键词与工具参数最多进入提示带，永远不会激活。
 
 ## 📄 License
 

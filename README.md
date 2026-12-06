@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/overview.png" alt="dsh-memvault 项目介绍" width="100%"></p>
+<p align="center"><img src="docs/overview.webp" alt="dsh-memvault 项目介绍" width="100%"></p>
 
 # dsh-memvault
 
@@ -65,6 +65,9 @@ Requires DSH **0.2.1+**, verified against **0.2.2-rc.5** (`engines.dsh` names th
 | `labels` / `maxChars` / `refreshMs` | `[]` / `4000` / `30000` |
 | `extract.everyNTurns` / `idleMs` / `windowTurns` | `3` / `20000` / `8` |
 | `extract.timeoutMs` / `minTranscriptChars` / `maxInputChars` | `60000` / `40` / `6000` |
+| `extract.maxAttempts` / `retryBaseMs` | `3` / `5000` — bounded exponential retry for transient failures |
+| `extract.decider.enabled` | `false` — optional third LLM call for ADD/UPDATE/DELETE decisions |
+| `search.minVectorPct` / `allowAllScopes` | `20` / `false` — vector-only threshold and cross-scope opt-in |
 | `extract.projectDir` / `env` | discovered `.env` directory / `{}` |
 | `extract.knowledge.enabled` | `true` — the six-class channel |
 | `extract.knowledge.includeAssistant` / `includeTools` | `true` / `true` (facts keep them off) |
@@ -73,7 +76,7 @@ Requires DSH **0.2.1+**, verified against **0.2.2-rc.5** (`engines.dsh` names th
 | `extract.knowledge.promotion.minUsed` / `minEvidence` | `1` / `2` |
 | `domain.enabled` / `maxDomains` | `true` / `2` |
 | `domain.indexChars` / `maxChars` / `refreshMs` | `480` / `1000` / `10000` |
-| `domain.probeDir` | `''` — empty disables file evidence; only keywords, tool args and explicit activation apply |
+| `domain.probeDir` | `''` — uses the current Session `cwd`; an explicit path overrides it |
 | `domain.thresholdPct` | `100` (= score 1.0; path + one marker file scores 1.1) |
 | `domain.gate.enabled` / `tools` / `minQuote` / `maxAgeHours` | `true` / write,edit,apply_patch,memory_add / `40` / `24` |
 | `domain.draftHint` / `maxPacks` | `true` / `20` |
@@ -85,9 +88,11 @@ A stale patch that still sets a removed key (`dbPath`, `extract.pythonPath`, `ex
 
 ## 🗄️ Store & migration
 
-`~/.dsh/memvault/memvault.db` (override `DSH_MEMVAULT_CORE_DB`). Schema **v3**: blocks + history, memories (FTS5 + vectors), relations, retrievals, block proposals, knowledge + evidence, domain packs + events.
+`~/.dsh/memvault/memvault.db` (override `DSH_MEMVAULT_CORE_DB`). Schema **v4**: blocks + history, memories (FTS5 + vectors), relations, retrievals, block proposals, knowledge + evidence, domain packs + events.
 
-A v1 or v2 store migrates itself on open (`ALTER TABLE ADD COLUMN` only — no table is rebuilt). From the old Python store, once:
+A v1/v2/v3 store migrates itself on open. v3→v4 rewrites knowledge dedupe keys with the owning memory scope; the existing unique constraint is kept and no table is rebuilt. Future schema versions are refused instead of being opened by older code.
+
+From the old Python store, once:
 
 ```bash
 memvault export --from data/memvault.db --out export.json
@@ -132,7 +137,7 @@ flowchart LR
 
 ## 🧪 Verification
 
-`npm test` — **384 smoke assertions + 124 unit tests**. Live: `/memvault/api/status` shows the last outcomes; `/memvault/api/{proposals,domain,knowledge,timeline}` are read-only views; replay via `POST /memvault/api/replay`; recall via `memory_search`.
+`npm test` — **383 smoke assertions + 175 unit tests**. Live: `/memvault/api/status` shows the last outcomes; `/memvault/api/{proposals,domain,knowledge,timeline}` are read-only views; replay via `POST /memvault/api/replay`; recall via `memory_search`.
 
 The panel is rendered in tests too: the built bundle is loaded through the same `window.__ModuleLoader__` path the host uses, so a layout crash fails `npm test` instead of showing a blank tab after a restart.
 
@@ -141,7 +146,7 @@ The panel is rendered in tests too: the built bundle is loaded through the same 
 - **One store** — no "tool saw it, panel didn't".
 - **Supersede, never delete** — history keeps the audit.
 - **The human is the only approver** — no approval tool exists, and promotion produces a proposal rather than a write. An extractor that could self-approve would make the veto decorative.
-- **Memory must not be able to break a turn** — injection is `interpolate:false`, so a `{{name}}` inside a memory cannot throw during assemble.
+- **Memory must not be able to break a turn** — injection is a user-role runtime context with `interpolate:false`, so a `{{name}}` inside a memory cannot throw during assemble.
 - **Domain packs never squeeze core blocks** — separate contribution and budget; no packs means an empty segment, byte-identical to 0.11 without the feature.
 - **Gates block writes, never reads** — a gate must not block the research it is asking for; and it fails open on cold state, because refusing work over an empty cache is the worse failure.
 - **A fixed-column map over a force layout** — the columns are the pipeline's meaning, and they read the same on every reload.
@@ -149,9 +154,9 @@ The panel is rendered in tests too: the built bundle is loaded through the same 
 ## ⚠️ Limits
 
 - Single machine, single store: no sync, no encryption.
-- Extraction quality depends on the extractor (rule is deterministic but narrow; LLM depends on the endpoint). The knowledge channel is a second model call per window — halve its frequency rather than folding the two questions into one prompt.
-- A gate cannot stop a model that answers without calling a tool, or that writes through a path this plugin does not recognise as a write (a shell variant, a PTC script). It raises the floor, it is not a sandbox.
-- Domain auto-activation needs `domain.probeDir`; keywords and tool arguments alone can only reach the hint band, never activate.
+- Extraction quality depends on the extractor (rule is deterministic but narrow; LLM depends on the endpoint). The knowledge channel is a second model call per window; the optional LLM decider adds a third. Transient failures are retried with bounded backoff, then retained as failed windows for replay.
+- A gate cannot stop a model that answers without calling a tool, or that writes through a path this plugin does not recognise as a write. `pwsh` writes and PTC `run_code` are refused while a gate is open, but this is still not a sandbox.
+- Domain auto-activation uses the current Session `cwd` when `domain.probeDir` is empty; an explicit `probeDir` overrides it. Keywords and tool arguments alone can only reach the hint band, never activate.
 
 ## 📄 License
 
