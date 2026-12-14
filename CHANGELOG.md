@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.2 — 2026-12-14
+
+- Support DSH **0.3.0-rc.2** by extending `engines.dsh` and the DSH peer range to `>=0.3.0-rc.2 <0.4.0-0` while retaining the 0.2.x arms.
+- Re-verified the plugin bundle, panel, memory tools, SessionProjections and authenticated API on the running DSH 0.3 desktop host.
+- Full regression passes under the DSH 0.3 bundled Node **24.22.3**: 383 smoke assertions + 199 unit tests.
+
 ## 0.12.1 — 2026-12-06
 
 - Final client fixes after the initial 0.12.0 publish: runtime-context terminology, host code-font token, case-insensitive audit delete tone, and module-aware package smoke.

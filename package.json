@@ -1,6 +1,6 @@
 {
   "name": "dsh-memvault",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "description": "DeepSeek Harness plugin: inject MemVault core memory blocks into the runtime context, extract finished turns as windowed memories, and provide a secure panel for browsing, review and replay",
   "type": "module",
   "main": "lib/index.js",
@@ -60,7 +60,7 @@
   ],
   "engines": {
     "node": ">=24.9.0",
-    "dsh": ">=0.2.1-0 <0.3.0-0 || >=0.2.2-0 <0.3.0-0"
+    "dsh": ">=0.2.1-0 <0.3.0-0 || >=0.2.2-0 <0.3.0-0 || >=0.3.0-rc.2 <0.4.0-0"
   },
   "dsh": {
     "manifestVersion": 1,
@@ -72,7 +72,7 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-system-prompt": ">=0.2.1-0 <0.3.0-0 || >=0.2.2-0 <0.3.0-0",
+    "@deepseek-ai/dsh-system-prompt": ">=0.2.1-0 <0.3.0-0 || >=0.2.2-0 <0.3.0-0 || >=0.3.0-rc.2 <0.4.0-0",
     "@deepseek-ai/schemastery": "^3.18.0"
   },
   "license": "MIT"

@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img alt="version" src="https://img.shields.io/badge/version-0.12.1-4a6cf7">
+  <img alt="version" src="https://img.shields.io/badge/version-0.12.2-4a6cf7">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-30a46c">
   <img alt="runtime deps" src="https://img.shields.io/badge/runtime%20deps-zero-888">
   <img alt="node" src="https://img.shields.io/badge/node-%E2%89%A524.9-339933">
@@ -58,7 +58,7 @@ dsh plugin --profile desktop add dsh-memvault
 
 本地自持安装会在 profile 的 `package.json` 里链接 checkout（`dsh-memvault: link:…`），并在 `node_modules` 下建 junction——见 `docs/DEVLOG.md`。新 bundle 需要 **重启 DSH**；改完客户端先 `npm run build`。
 
-要求 DSH **0.2.1+**，已在 **0.2.2-rc.5** 上验证（`engines.dsh` 显式写了 0.2.2 这条线，因为对严格 semver 来说，裸的 `>=0.2.1-0 <0.3.0-0` 不含 `0.2.2-rc.5`；`>=0.2.2-0` 覆盖整条 0.2.2 预发布线）。Node 要求 **24.9+**：那是 DSH 0.2.2 的运行时下限，本插件用到 Node 24 的 `DatabaseSync` busy-timeout。工具卡片、非插值注入、`ctx.tools.guard()`、会话关闭时抽取都是 0.2.2 的能力；在 0.2.1 上退化为旧行为。
+要求 DSH **0.2.1+**，已在 **0.2.2-rc.5** 与 **0.3.0-rc.2** 上验证。`engines.dsh` 显式包含 0.2.2 与 0.3.0 两条预发布臂，因为严格 semver 不会自动接受未点名的预发布元组。插件自身代码的 Node 下限是 **24.9+**（使用 Node 24 的 `DatabaseSync` busy-timeout）；DSH 0.3 自身要求 Node 24.22.3+ 或 26.13.1+，桌面运行时内置 24.22.3。
 
 ## ⚙️ 配置
 

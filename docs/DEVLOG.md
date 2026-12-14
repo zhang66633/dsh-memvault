@@ -2549,3 +2549,32 @@ dsh-memvault: Failed: cannot get property "locale" without inject
 - `npm publish --dry-run` 发现 registry 已存在 `dsh-memvault@0.12.0`，且 tarball 与最终树存在 17 个文件差异。
 - npm 不允许覆盖已发布版本；哲确认改发 **0.12.1**，保留 0.12.0 不覆盖。
 - 0.12.1 包含最终客户端小修、模块化 package smoke、发布文档与桌面验收截图。
+
+---
+
+## 64. 2026-12-14：适配 DSH 0.3.0-rc.2
+
+### 64.1 阻塞原因
+
+DSH 升级到 **0.3.0-rc.2** 后，profile 中的 `dsh-memvault` bundle 被标为 `enabled:false`，插件行从组合中消失。`engines.dsh` 仍只覆盖 0.2.x，宿主按不兼容版本整包跳过。
+
+### 64.2 升级指南核对
+
+阅读了安装版 `docs/upgrade-guide` 的相关条目：
+
+- `v0.2.3-alpha.4/session-state-map`：Session state 迁到 `ctx.sessionData`，projection register 仍兼容，`handle.stateOf` 仍可用。
+- `v0.2.3-alpha.4/session-projection-publication/stopped-units`：发布/停止语义变化，但插件只读 host-only handle，不依赖帧序。
+- `v0.2.3-alpha.4/session-data-handles`：reader API 兼容，当前使用方式仍有效。
+- `v0.2.3-alpha.2/session/parameter-name`：本插件不依赖旧方法名。
+- `v0.2.3-alpha.2/tool-registry-roots`：`ctx.tools.register()` 与 `ctx.tools.guard()` 仍存在。
+- `v0.2.3-alpha.2/web/ui-react-19`：客户端只使用 React 19 兼容 hooks，无 legacy API。
+- `v0.2.3-alpha.1/node-24-22-3`：DSH 0.3 要求 Node 24.22.3+；桌面运行时确为 24.22.3。
+
+### 64.3 修复与验证
+
+- `engines.dsh` 更新为 `>=0.2.1-0 <0.3.0-0 || >=0.2.2-0 <0.3.0-0 || >=0.3.0-rc.2 <0.4.0-0`，peer 同步。
+- package smoke 增加 0.3.0-rc.2 / 0.3.0 / 0.3.1 通过、未验证的 0.3.0-rc.1 与 0.4 prerelease 拒绝的 strict semver 矩阵。
+- 用 DSH 自带 **Node 24.22.3** 重跑全量：**383 smoke + 199 单测全绿**。
+- 重新启用 bundle：`set_bundle dsh-memvault enabled=true` → `application=applied`。
+- 真实宿主验证：插件行 `include:memvault-core-context` active；未认证 `/memvault/api/status` 返回 **401**；记忆页签与总览面板正常；`memory_search` 正常返回；投影缓存仍含 `memvault.signals` / `memvault.window`。
+- 发布版本提升到 **0.12.2**。

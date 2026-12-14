@@ -127,6 +127,8 @@ check('declares engines.dsh, which the host gate reads before peers',
   typeof DSH_RANGE === 'string' && DSH_RANGE.trim() !== '', String(DSH_RANGE))
 check('engines.dsh covers the 0.2.1 prerelease line for strict matchers',
   typeof DSH_RANGE === 'string' && DSH_RANGE.includes('>=0.2.1-0 <0.3.0-0'))
+check('engines.dsh covers the running 0.3.0 prerelease line',
+  typeof DSH_RANGE === 'string' && DSH_RANGE.includes('>=0.3.0-rc.2 <0.4.0-0'))
 check('every DSH peer declares the same host range as engines.dsh',
   dshPeers.length > 0 && dshPeers.every(([, range]) => range === DSH_RANGE),
   dshPeers.map(([name]) => name).join(', '))
@@ -134,10 +136,8 @@ check('every DSH peer declares the same host range as engines.dsh',
 // The range is a promise about which host builds may run this plugin. A bare
 // `>=0.2.1-0 <0.3.0-0` does NOT match a 0.2.2 prerelease when `includePrerelease`
 // is off — semver only admits a prerelease through a comparator on its own
-// major.minor.patch tuple — and npm/pnpm peer resolution plus dsh-market's
-// discovery preflight are strict. So the 0.2.2 arm is what makes the declaration
-// true for a 0.2.2 host, and it covers that whole line (rc.1 through rc.5 and the
-// stable release); verify it with the same semver the runtime ships.
+// major.minor.patch tuple. The `>=0.3.0-rc.2 <0.4.0-0` arm adds the verified
+// DSH 0.3 prerelease line while rejecting unverified 0.3 pre-releases and 0.4.
 {
   const probe = createRequire(join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'profiles', 'node_modules') + '/')
   let semver = null
@@ -149,14 +149,15 @@ check('every DSH peer declares the same host range as engines.dsh',
     const must = [
       '0.2.1', '0.2.1-rc.3',
       '0.2.2-rc.1', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.2-rc.5', '0.2.2', '0.2.3',
+      '0.3.0-rc.2', '0.3.0', '0.3.1',
     ]
-    const mustNot = ['0.1.9', '0.3.0-rc.1', '1.0.0']
+    const mustNot = ['0.1.9', '0.3.0-rc.1', '0.4.0-rc.1', '1.0.0']
     const strictOk = must.every((v) => semver.satisfies(v, DSH_RANGE))
       && mustNot.every((v) => !semver.satisfies(v, DSH_RANGE))
-    check('the declared host range matches 0.2.2 prereleases under strict semver',
+    check('the declared host range matches 0.2.x and 0.3 prereleases under strict semver',
       strictOk, `${must.filter((v) => !semver.satisfies(v, DSH_RANGE)).join(', ')} rejected`)
-    check('the declared host range still rejects 0.3 prereleases with includePrerelease',
-      !semver.satisfies('0.3.0-rc.1', DSH_RANGE, { includePrerelease: true }))
+    check('the declared host range still rejects 0.4 prereleases with includePrerelease',
+      !semver.satisfies('0.4.0-rc.1', DSH_RANGE, { includePrerelease: true }))
 
     // DSH 0.2.2 runs on Node 24.9+ (upgrade guide v0.2.1-rc.2/node-24), and this
     // plugin uses Node 24's `DatabaseSync(path, { timeout })`. Declaring the floor
